@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="MPC Studio 2 Control" commit="93914fc204f62663c60f2cc6cf5bcb03c842cb98">
+<index version="1" name="MPC Studio 2 Control" commit="fd17f3dd122a9167747e835b2f01cabe2bf4951a">
   <category name="MIDI">
     <reapack name="MPC Studio 2 Control.lua" type="script" desc="MPC Studio 2 Control">
       <metadata>
@@ -37,6 +37,11 @@ Add Settings > MPC screen > Test the screen and pads]]></changelog>
         <changelog><![CDATA[Show the transport state as an icon beside the position on the MPC screen
 The freed line shows the pad bank and tempo. Text you changed yourself is kept]]></changelog>
         <source main="main">https://github.com/arpage/reapack-mpc-studio2-control/raw/93914fc204f62663c60f2cc6cf5bcb03c842cb98/MIDI/MPC%20Studio%202%20Control.lua</source>
+      </version>
+      <version name="1.2.1" author="arpage" time="2026-12-21T23:05:37Z">
+        <changelog><![CDATA[Play Start now pauses, and Shift + Locate returns to the start of the project
+Saved mappings get both changes too, unless you had changed those buttons]]></changelog>
+        <source main="main">https://github.com/arpage/reapack-mpc-studio2-control/raw/fd17f3dd122a9167747e835b2f01cabe2bf4951a/MIDI/MPC%20Studio%202%20Control.lua</source>
       </version>
     </reapack>
   </category>
