@@ -61,7 +61,8 @@ If the screen stays on the Akai logo, use **Settings > MPC screen > Test the scr
 | Control | Normal | With Shift |
 | --- | --- | --- |
 | Pads, banks A to E | Select, mute, solo, arm track 1 to 16, go to marker 1 to 16 | |
-| Rec, Stop, Play, Play Start | Record, stop, play, play from the start of the project | |
+| Rec, Stop, Play, Play Start | Record, stop, play, pause | |
+| Locate | Insert marker | Return to the start of the project |
 | Overdub | Record on top of existing MIDI | Arm the selected tracks |
 | `<<` `>>` | Back or forward one measure | Previous or next marker |
 | `<` `>` and the jog wheel | Cursor by grid | Jog wheel: previous or next track |

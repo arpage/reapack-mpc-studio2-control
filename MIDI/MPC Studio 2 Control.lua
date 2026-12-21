@@ -1,9 +1,9 @@
 -- @description MPC Studio 2 Control
 -- @author arpage
--- @version 1.2.0
+-- @version 1.2.1
 -- @changelog
---   Show the transport state as an icon beside the position on the MPC screen
---   The freed line shows the pad bank and tempo. Text you changed yourself is kept
+--   Play Start now pauses, and Shift + Locate returns to the start of the project
+--   Saved mappings get both changes too, unless you had changed those buttons
 -- @link GitHub https://github.com/arpage/reapack-mpc-studio2-control
 -- @about
 --   # MPC Studio 2 Control
@@ -25,7 +25,7 @@
 
 local r = reaper
 local TITLE = "MPC Studio 2 Control"
-local VERSION = "1.2.0"
+local VERSION = "1.2.1"
 local EXT = "MPCStudio2Control"
 local MAIN_SECTION, MIDI_SECTION = 0, 32060
 
@@ -442,7 +442,7 @@ local function default_maps()
   act("N:n82", 1007)          -- Play
   act("N:n81", 1016)          -- Stop
   act("N:n73", 1013)          -- Record
-  fn("N:n83", "play_start")
+  act("N:n83", 1008)          -- Pause
   fn("N:n80", "overdub")
   act("S:n80", 9)             -- Toggle record arm for selected tracks
   act("N:n71", 41043, true)   -- Back one measure
@@ -452,7 +452,7 @@ local function default_maps()
   act("N:n68", 40646, true)   -- Cursor left by grid
   act("N:n69", 40647, true)   -- Cursor right by grid
   act("N:n70", 40157)         -- Insert marker
-  act("S:n70", 40434)         -- Edit cursor to play cursor
+  act("S:n70", 40042)         -- Go to start of project
   act("N:n67", 40029)         -- Undo
   act("S:n67", 40030)         -- Redo
   act("N:n122", 40057)        -- Copy
@@ -514,7 +514,7 @@ local function ensure_extra(key)
 end
 
 local function write_file(path)
-  local lines = {"# " .. TITLE .. " mapping, version 3"}
+  local lines = {"# " .. TITLE .. " mapping, version 4"}
   local function sorted(t)
     local keys = {}
     for k in pairs(t) do keys[#keys + 1] = k end
@@ -559,6 +559,17 @@ local function read_file(path)
   if text:find("^# " .. TITLE .. " mapping, version 1%s") and old and old.type == "action" and old.id == "9" then
     new_maps["S:n80"] = new_maps["S:n80"] or old
     new_maps["N:n80"] = {type = "func", id = "overdub"}
+  end
+  -- Before version 4 Play Start played from the start of the project, and
+  -- Shift + Locate moved the edit cursor to the play cursor
+  if text:find("^# " .. TITLE .. " mapping, version [123]%s") then
+    local play_start, locate = new_maps["N:n83"], new_maps["S:n70"]
+    if play_start and play_start.type == "func" and play_start.id == "play_start" then
+      new_maps["N:n83"] = {type = "action", id = "1008"}
+    end
+    if locate and locate.type == "action" and locate.id == "40434" then
+      new_maps["S:n70"] = {type = "action", id = "40042"}
+    end
   end
   -- Before version 3 the state was a word on its own line
   local c = new_cfg
