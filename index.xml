@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="MPC Studio 2 Control" commit="194224e179c0b709725abd43a04fc67dcb6e9d6e">
+<index version="1" name="MPC Studio 2 Control" commit="0b7a447c17d710f5e5253e21ed663b0bf1fe2ec1">
   <category name="MIDI">
     <reapack name="MPC Studio 2 Control.lua" type="script" desc="MPC Studio 2 Control">
       <metadata>
@@ -13,6 +13,7 @@
 {\pard \ql \f0 \sa0 \li360 \fi-360 1.\tx360\tab Quit the MPC software. It takes over the controller while it runs.\par}
 {\pard \ql \f0 \sa0 \li360 \fi-360 2.\tx360\tab In Preferences > MIDI Inputs, enable the MPC Studio "Public" port for control messages. In MIDI Outputs, enable the matching output.\par}
 {\pard \ql \f0 \sa0 \li360 \fi-360 3.\tx360\tab Run "MPC Studio 2 Control" from the action list.\sa180\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 Under Settings > MPC screen you can change the text and picture on the MPC.\par}
 {\pard \ql \f0 \sa180 \li0 \fi0 In EDIT mode, touch a control on the MPC to select it, then pick an action. In LIVE mode, the controls run what you assigned.\par}
 }
 ]]></description>
@@ -21,6 +22,11 @@
       <version name="1.0.0" author="arpage" time="2026-12-21T22:11:58Z">
         <changelog><![CDATA[Initial release]]></changelog>
         <source main="main">https://github.com/arpage/reapack-mpc-studio2-control/raw/194224e179c0b709725abd43a04fc67dcb6e9d6e/MIDI/MPC%20Studio%202%20Control.lua</source>
+      </version>
+      <version name="1.1.0" author="arpage" time="2026-12-21T22:17:01Z">
+        <changelog><![CDATA[Show your own text and picture on the MPC screen
+Overdub now records on top of existing MIDI. Shift + Overdub arms the selected tracks]]></changelog>
+        <source main="main">https://github.com/arpage/reapack-mpc-studio2-control/raw/0b7a447c17d710f5e5253e21ed663b0bf1fe2ec1/MIDI/MPC%20Studio%202%20Control.lua</source>
       </version>
     </reapack>
   </category>
