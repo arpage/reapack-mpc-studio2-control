@@ -36,12 +36,30 @@ If the script picks the wrong port, open **Settings > Detect input** and press a
 
 **Settings** also has export and import, and an option to start with REAPER. That option adds a few marked lines to `Scripts/__startup.lua`. Turn it off before you uninstall.
 
+## The MPC's screen
+
+The screen shows four lines of text, over a picture if you choose one. Click the small copy of the screen in the window to edit the text, or use **Settings > MPC screen**. Your text can include these fields:
+
+| Field | Shows |
+| --- | --- |
+| `{state}` | Stopped, playing, paused, recording or overdub |
+| `{position}` | Measure and beat |
+| `{time}` | Minutes and seconds |
+| `{tempo}` | Tempo |
+| `{track}` | Selected track number and name |
+| `{project}` | Project name |
+| `{bank}` | Pad bank |
+| `{last}` | The last thing you ran from the MPC |
+
+Lines of up to 10 characters are shown large. The font has plain English characters only. PNG and JPG pictures work, and look sharpest at 160 x 80 pixels.
+
 ## Default mapping
 
 | Control | Normal | With Shift |
 | --- | --- | --- |
 | Pads, banks A to E | Select, mute, solo, arm track 1 to 16, go to marker 1 to 16 | |
-| Transport buttons | Play, stop, record, play from start | |
+| Rec, Stop, Play, Play Start | Record, stop, play, play from the start of the project | |
+| Overdub | Record on top of existing MIDI | Arm the selected tracks |
 | `<<` `>>` | Back or forward one measure | Previous or next marker |
 | `<` `>` and the jog wheel | Cursor by grid | Jog wheel: previous or next track |
 | `-` `+` | Zoom | Selected track volume |
@@ -51,11 +69,12 @@ If the script picks the wrong port, open **Settings > Detect input** and press a
 
 The window shows the rest.
 
+Overdub needs at least one armed track. It switches armed MIDI tracks to REAPER's "MIDI overdub" record mode, and puts their own record mode back when recording ends. Press Overdub or Rec again to stop recording. Armed audio tracks record as usual.
+
 ## Limits
 
-- The MPC's screen is not used.
 - FX on items (take FX) can't be controlled from the touch strip.
-- Pad lights need a REAPER version with `SendMIDIMessageToHardware`. REAPER 7.03 or newer is recommended.
+- Pad lights and the MPC's screen need a REAPER version with `SendMIDIMessageToHardware`. REAPER 7.03 or newer is recommended.
 
 ## Publishing a new version
 
@@ -64,4 +83,4 @@ The window shows the rest.
 
 ## Credits
 
-The controller's MIDI messages come from [bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts](https://github.com/bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts).
+The screen font is [font8x8](https://github.com/dhepper/font8x8) by Daniel Hepper (public domain). The controller's MIDI messages and screen format come from [bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts](https://github.com/bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts).

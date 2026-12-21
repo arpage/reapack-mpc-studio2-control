@@ -1,7 +1,9 @@
 -- @description MPC Studio 2 Control
 -- @author arpage
--- @version 1.0.0
--- @changelog Initial release
+-- @version 1.1.0
+-- @changelog
+--   Show your own text and picture on the MPC screen
+--   Overdub now records on top of existing MIDI. Shift + Overdub arms the selected tracks
 -- @link GitHub https://github.com/arpage/reapack-mpc-studio2-control
 -- @about
 --   # MPC Studio 2 Control
@@ -15,6 +17,8 @@
 --   2. In Preferences > MIDI Inputs, enable the MPC Studio "Public" port for
 --      control messages. In MIDI Outputs, enable the matching output.
 --   3. Run "MPC Studio 2 Control" from the action list.
+--
+--   Under Settings > MPC screen you can change the text and picture on the MPC.
 --
 --   In EDIT mode, touch a control on the MPC to select it, then pick an action.
 --   In LIVE mode, the controls run what you assigned.
@@ -80,7 +84,8 @@ for i = 1, 16 do by_id["p" .. i] = {id = "p" .. i, name = "Pad " .. i, pad = i} 
 ------------------------------------------------------------------------------
 
 local maps = {}          -- key -> {type=, id=, arg=, rep=, color=}
-local cfg = {in_name = "", out_name = "", shift_mod = "1"}
+local cfg = {in_name = "", out_name = "", shift_mod = "1",
+  screen = "1", line1 = "{state}", line2 = "{position}", line3 = "{track}", line4 = "{last}"}
 local bank = 1
 local view_shift = false -- layer shown in the window
 local hw_shift = false   -- Shift held on the controller
@@ -99,9 +104,18 @@ local got_midi = false
 local strip_value
 local token
 local quitting = false
+local cycle = 0
+local function cycle_is(n) return cycle % n == 0 end
 
 local function say(text, secs)
   status, status_until = text, r.time_precise() + (secs or 6)
+end
+
+-- What the {last} field on the MPC screen shows
+local last_text = ""
+local function notify(text)
+  say(text)
+  last_text = text
 end
 
 local function key_for(id, shift, b)
@@ -176,6 +190,49 @@ local function volume_slider(get)
   }
 end
 
+-- Overdub: record with the armed MIDI tracks in "MIDI overdub" mode, then put
+-- their own record modes back once recording ends.
+local overdub
+
+local function end_overdub()
+  for _, t in ipairs(overdub.tracks) do
+    if r.ValidatePtr2(overdub.proj, t.track, "MediaTrack*") then
+      r.SetMediaTrackInfo_Value(t.track, "I_RECMODE", t.mode)
+    end
+  end
+  overdub = nil
+end
+
+local function check_overdub()
+  if not overdub then return end
+  if r.GetPlayState() & 4 == 4 then
+    overdub.started = true
+  elseif overdub.started or r.time_precise() > overdub.give_up then
+    end_overdub()
+  end
+end
+
+local function toggle_overdub()
+  if r.GetPlayState() & 4 == 0 then
+    if overdub then end_overdub() end
+    local tracks, armed = {}, false
+    for i = 0, r.CountTracks(0) - 1 do
+      local t = r.GetTrack(0, i)
+      if r.GetMediaTrackInfo_Value(t, "I_RECARM") > 0 then
+        armed = true
+        local input = math.floor(r.GetMediaTrackInfo_Value(t, "I_RECINPUT"))
+        if input >= 0 and input & 4096 ~= 0 then
+          tracks[#tracks + 1] = {track = t, mode = r.GetMediaTrackInfo_Value(t, "I_RECMODE")}
+        end
+      end
+    end
+    if not armed then return notify("Overdub: arm a track first") end
+    for _, t in ipairs(tracks) do r.SetMediaTrackInfo_Value(t.track, "I_RECMODE", 7) end
+    overdub = {proj = r.EnumProjects(-1), tracks = tracks, give_up = r.time_precise() + 10}
+  end
+  r.Main_OnCommand(1013, 0) -- Transport: Record, which also stops recording
+end
+
 local AUTO_NAMES = {[0] = "Trim/Read", "Read", "Touch", "Write", "Latch", "Latch Preview"}
 local maps_changed -- defined with the mapping file code
 
@@ -215,6 +272,8 @@ local FUNCS = {
     rgb = function() return 0, 127, 60 end},
   play_start = {name = "Play from start of project",
     run = function() r.CSurf_GoStart(); r.OnPlayButton() end},
+  overdub = {name = "Overdub onto existing MIDI", run = toggle_overdub,
+    on = function() return overdub ~= nil and r.GetPlayState() & 4 == 4 end},
   auto_cycle = {name = "Cycle automation mode of selected tracks",
     run = function()
       local first = r.GetSelectedTrack2(0, 0, true)
@@ -223,7 +282,7 @@ local FUNCS = {
       for i = 0, r.CountSelectedTracks2(0, true) - 1 do
         r.SetTrackAutomationMode(r.GetSelectedTrack2(0, i, true), mode)
       end
-      say("Automation mode: " .. AUTO_NAMES[mode])
+      notify("Automation mode: " .. AUTO_NAMES[mode])
     end,
     on = function() local t = sel_track(); return t and r.GetTrackAutomationMode(t) > 1 end},
   vol_up = {name = "Selected track volume +1 dB", run = function() nudge_volume(1) end},
@@ -270,7 +329,7 @@ FUNCS.strip_next = {name = "Touch strip: next target", run = function()
   local id = STRIP_CYCLE[idx % #STRIP_CYCLE + 1]
   maps["N:strip"] = {type = "func", id = id}
   maps_changed()
-  say("Touch strip: " .. FUNCS[id].name)
+  notify("Touch strip: " .. FUNCS[id].name)
 end}
 for i, name in ipairs(BANKS) do
   FUNCS["bank_" .. name] = {name = "Pad bank " .. name,
@@ -281,7 +340,8 @@ local FUNC_MENU = {
   {"Tracks", {"track_select", "track_mute", "track_solo", "track_arm", "auto_cycle"}},
   {"Selected track", {"vol_up", "vol_down", "pan_left", "pan_right"}},
   {"FX parameter", {"fx_up", "fx_down"}},
-  {"Navigation", {"goto_marker", "goto_region", "play_start"}},
+  {"Navigation", {"goto_marker", "goto_region"}},
+  {"Transport", {"play_start", "overdub"}},
   {"Pad bank", {"bank_A", "bank_B", "bank_C", "bank_D", "bank_E", "bank_F", "bank_G", "bank_H"}},
   {"Touch strip", {"strip_next"}},
 }
@@ -325,6 +385,12 @@ local function map_name(m)
   if m.type == "midi" then text = "[MIDI editor] " .. text end
   name_cache[cache_key] = text
   return text
+end
+
+-- Without the "Track: " style prefix, to fit the MPC screen
+local function short_name(m)
+  local name = map_name(m)
+  return m.type == "func" and name or name:match("^[%w %[%]]+: (.+)$") or name
 end
 
 local function run_map(m)
@@ -374,7 +440,8 @@ local function default_maps()
   act("N:n81", 1016)          -- Stop
   act("N:n73", 1013)          -- Record
   fn("N:n83", "play_start")
-  act("N:n80", 9)             -- Toggle record arm for selected tracks
+  fn("N:n80", "overdub")
+  act("S:n80", 9)             -- Toggle record arm for selected tracks
   act("N:n71", 41043, true)   -- Back one measure
   act("N:n72", 41042, true)   -- Forward one measure
   act("S:n71", 40172)         -- Previous marker
@@ -444,7 +511,7 @@ local function ensure_extra(key)
 end
 
 local function write_file(path)
-  local lines = {"# " .. TITLE .. " mapping, version 1"}
+  local lines = {"# " .. TITLE .. " mapping, version 2"}
   local function sorted(t)
     local keys = {}
     for k in pairs(t) do keys[#keys + 1] = k end
@@ -483,6 +550,12 @@ local function read_file(path)
         rep = f_[6] == "1" or nil,
         color = R and {clamp(R // 1, 0, 127), clamp(G // 1, 0, 127), clamp(B // 1, 0, 127)} or nil}
     end
+  end
+  -- Version 1 had no overdub function and used the button to arm tracks
+  local old = new_maps["N:n80"]
+  if text:find("^# " .. TITLE .. " mapping, version 1%s") and old and old.type == "action" and old.id == "9" then
+    new_maps["S:n80"] = new_maps["S:n80"] or old
+    new_maps["N:n80"] = {type = "func", id = "overdub"}
   end
   return new_maps, new_cfg
 end
@@ -526,14 +599,14 @@ local function find_device(list, wanted)
   return best
 end
 
-local sent_cc, sent_pad = {}, {}
+local sent_cc, sent_pad, sent_tiles = {}, {}, {}
 
 local function resolve_devices()
   in_dev = find_device(inputs(), cfg.in_name)
   local out = find_device(outputs(), cfg.out_name)
   if out ~= out_dev then
     out_dev = out
-    sent_cc, sent_pad = {}, {} -- new or reconnected: light everything again
+    sent_cc, sent_pad, sent_tiles = {}, {}, {} -- new or reconnected: light everything again
   end
 end
 
@@ -625,6 +698,334 @@ local function lights_off()
 end
 
 ------------------------------------------------------------------------------
+-- MPC screen: 160 x 80 pixels, sent as six PNG tiles in SysEx messages
+------------------------------------------------------------------------------
+
+local SCREEN_W, SCREEN_H = 160, 80
+local TILES = {{0, 0, 60, 60}, {60, 0, 60, 60}, {120, 0, 40, 60}, {0, 60, 60, 20}, {60, 60, 60, 20}, {120, 60, 40, 20}}
+local PICTURE_FILE = DATA_DIR .. "/screen.rgb"
+local BLACK, WHITE = "\0\0\0", "\255\255\255"
+
+-- font8x8 by Daniel Hepper (public domain), characters 32 to 126, 8 rows each,
+-- lowest bit on the left
+local FONT = table.concat({
+  "0000000000000000183c3c1818001800363600000000000036367f367f3636000c3e031e301f0c00006333180c666300",
+  "1c361c6e3b336e000606030000000000180c0606060c1800060c1818180c060000663cff3c660000000c0c3f0c0c0000",
+  "00000000000c0c060000003f0000000000000000000c0c006030180c060301003e63737b6f673e000c0e0c0c0c0c3f00",
+  "1e33301c06333f001e33301c30331e00383c36337f3078003f031f3030331e001c06031f33331e003f3330180c0c0c00",
+  "1e33331e33331e001e33333e30180e00000c0c00000c0c00000c0c00000c0c06180c0603060c180000003f00003f0000",
+  "060c1830180c06001e3330180c000c003e637b7b7b031e000c1e33333f3333003f66663e66663f003c66030303663c00",
+  "1f36666666361f007f46161e16467f007f46161e16060f003c66030373667c003333333f333333001e0c0c0c0c0c1e00",
+  "7830303033331e006766361e366667000f06060646667f0063777f7f6b63630063676f7b736363001c36636363361c00",
+  "3f66663e06060f001e3333333b1e38003f66663e366667001e33070e38331e003f2d0c0c0c0c1e003333333333333f00",
+  "33333333331e0c006363636b7f7763006363361c1c3663003333331e0c0c1e007f6331184c667f001e06060606061e00",
+  "03060c18306040001e18181818181e00081c36630000000000000000000000ff0c0c18000000000000001e303e336e00",
+  "0706063e66663b0000001e3303331e003830303e33336e0000001e333f031e001c36060f06060f0000006e33333e301f",
+  "0706366e666667000c000e0c0c0c1e00300030303033331e070666361e3667000e0c0c0c0c0c1e000000337f7f6b6300",
+  "00001f333333330000001e3333331e0000003b66663e060f00006e33333e307800003b6e66060f0000003e031e301f00",
+  "080c3e0c0c2c18000000333333336e0000003333331e0c000000636b7f7f3600000063361c36630000003333333e301f",
+  "00003f190c263f00380c0c070c0c38001818180018181800070c0c380c0c07006e3b000000000000",
+})
+
+local GLYPHS = {}
+for code = 32, 126 do
+  local rows = {}
+  for row = 0, 7 do
+    local at = (code - 32) * 16 + row * 2 + 1
+    rows[row] = tonumber(FONT:sub(at, at + 1), 16)
+  end
+  GLYPHS[code] = rows
+end
+
+local CRC = {}
+for n = 0, 255 do
+  local c = n
+  for _ = 1, 8 do c = c & 1 == 1 and 0xEDB88320 ~ c >> 1 or c >> 1 end
+  CRC[n] = c
+end
+
+local function crc32(str)
+  local c = 0xFFFFFFFF
+  for i = 1, #str do c = CRC[(c ~ str:byte(i)) & 255] ~ c >> 8 end
+  return c ~ 0xFFFFFFFF
+end
+
+local function adler32(str)
+  local a, b = 1, 0
+  for i = 1, #str do
+    a = (a + str:byte(i)) % 65521
+    b = (b + a) % 65521
+  end
+  return b << 16 | a
+end
+
+local function reverse_bits(v, n)
+  local out = 0
+  for _ = 1, n do out, v = out << 1 | v & 1, v >> 1 end
+  return out
+end
+
+-- The fixed Huffman code from RFC 1951: symbol -> {bits, length}
+local SYMBOLS = {}
+for sym = 0, 287 do
+  local code, len
+  if sym < 144 then code, len = 0x30 + sym, 8
+  elseif sym < 256 then code, len = 0x190 + sym - 144, 9
+  elseif sym < 280 then code, len = sym - 256, 7
+  else code, len = 0xC0 + sym - 280, 8 end
+  SYMBOLS[sym] = {reverse_bits(code, len), len}
+end
+
+-- length or distance -> {symbol, extra bit count, extra bits}
+local function range_table(max, first_value, first_symbol, group, last)
+  local t, value, sym, n = {}, first_value, first_symbol, 0
+  while value <= max do
+    local extra = math.max(0, n // group - 1)
+    for i = 0, (1 << extra) - 1 do t[value + i] = {sym, extra, i} end
+    value, sym, n = value + (1 << extra), sym + 1, n + 1
+  end
+  if last then t[max] = last end
+  return t
+end
+local LENGTHS = range_table(258, 3, 257, 4, {285, 0, 0})
+local DISTANCES = range_table(256, 1, 0, 2)
+
+-- Compresses by repeating the pixel to the left or the row above, which is
+-- all that text on a plain background needs.
+local function zlib(str, stride)
+  local out, acc, bits = {"\x78\x01"}, 3, 3 -- final block, fixed codes
+  local function put(v, n)
+    acc, bits = acc | v << bits, bits + n
+    while bits >= 8 do
+      out[#out + 1] = string.char(acc & 255)
+      acc, bits = acc >> 8, bits - 8
+    end
+  end
+  local function match(i, dist)
+    if i <= dist then return 0 end
+    local n = 0
+    while n < 258 and i + n <= #str and str:byte(i + n) == str:byte(i + n - dist) do n = n + 1 end
+    return n
+  end
+  local i = 1
+  while i <= #str do
+    local len, dist = match(i, 3), 3
+    if len < 258 then
+      local up = match(i, stride)
+      if up > len then len, dist = up, stride end
+    end
+    if len >= 3 then
+      local l, d = LENGTHS[len], DISTANCES[dist]
+      put(SYMBOLS[l[1]][1], SYMBOLS[l[1]][2])
+      put(l[3], l[2])
+      put(reverse_bits(d[1], 5), 5)
+      put(d[3], d[2])
+      i = i + len
+    else
+      local c = SYMBOLS[str:byte(i)]
+      put(c[1], c[2])
+      i = i + 1
+    end
+  end
+  put(SYMBOLS[256][1], SYMBOLS[256][2])
+  if bits > 0 then out[#out + 1] = string.char(acc & 255) end
+  out[#out + 1] = string.pack(">I4", adler32(str))
+  return table.concat(out)
+end
+
+local function png(rows, w, h)
+  local function chunk(kind, data)
+    return string.pack(">I4", #data) .. kind .. data .. string.pack(">I4", crc32(kind .. data))
+  end
+  local raw = "\0" .. table.concat(rows, "\0") -- each row starts with filter type 0
+  return "\x89PNG\r\n\x1a\n"
+    .. chunk("IHDR", string.pack(">I4I4BBBBB", w, h, 8, 2, 0, 0, 0))
+    .. chunk("IDAT", zlib(raw, w * 3 + 1))
+    .. chunk("IEND", "")
+end
+
+-- SysEx bytes only hold 7 bits, so each group of 7 bytes follows one byte that
+-- carries their top bits.
+local function pack7(str)
+  local out = {}
+  for i = 1, #str, 7 do
+    local top, group = 0, {str:byte(i, i + 6)}
+    for j, v in ipairs(group) do
+      top = top | (v >> 7) << (j - 1)
+      group[j] = v & 127
+    end
+    out[#out + 1] = string.char(top, table.unpack(group))
+  end
+  return table.concat(out)
+end
+
+local function tile_message(tile, rows)
+  local image = png(rows, tile[3], tile[4])
+  local data = pack7(string.pack("<BI2I2I2", 0x20, tile[1], tile[2], #image) .. image)
+  return string.char(0xF0, 0x47, 0x7F, 0x4A, 0x04, #data >> 7, #data & 127) .. data .. "\xF7"
+end
+
+local picture -- 80 rows of 160 pixels, each a 3 byte string
+
+local function load_picture()
+  picture = nil
+  local f = io.open(PICTURE_FILE, "rb")
+  if not f then return end
+  local data = f:read("a")
+  f:close()
+  if #data ~= SCREEN_W * SCREEN_H * 3 then return end
+  picture = {}
+  for y = 0, SCREEN_H - 1 do
+    local row = {}
+    for x = 1, SCREEN_W do
+      local at = (y * SCREEN_W + x - 1) * 3 + 1
+      row[x] = data:sub(at, at + 2)
+    end
+    picture[y + 1] = row
+  end
+end
+
+local function play_state()
+  local p = r.GetPlayState()
+  if p & 4 == 4 then return overdub and "OVERDUB" or "RECORDING", "\255\60\50" end
+  if p & 2 == 2 then return "PAUSED", "\255\190\60" end
+  if p & 1 == 1 then return "PLAYING", "\70\230\90" end
+  return "STOPPED", "\170\180\190"
+end
+
+local function song_position()
+  return r.GetPlayState() & 1 == 1 and r.GetPlayPosition() or r.GetCursorPosition()
+end
+
+local FIELDS = {
+  state = play_state,
+  position = function() return (r.format_timestr_pos(song_position(), "", 2):gsub("%.%d+$", "")) end,
+  time = function()
+    local t = math.max(0, song_position())
+    return ("%d:%02d"):format(t // 60, t % 60 // 1)
+  end,
+  tempo = function() return ("%.1f BPM"):format(r.Master_GetTempo()) end,
+  track = function()
+    local t = sel_track()
+    if not t then return "No track" end
+    local num = math.floor(r.GetMediaTrackInfo_Value(t, "IP_TRACKNUMBER"))
+    if num < 1 then return "Master" end
+    local _, name = r.GetSetMediaTrackInfo_String(t, "P_NAME", "", false)
+    return name == "" and "Track " .. num or num .. " " .. name
+  end,
+  project = function() return (r.GetProjectName(0):gsub("%.[Rr][Pp][Pp]$", "")) end,
+  bank = function() return "Bank " .. BANKS[bank] end,
+  last = function() return last_text, "\255\178\62" end,
+}
+local FIELD_HELP = "Fields: {state} {position} {time} {tempo} {track} {project} {bank} {last}"
+
+-- Large text if it fits on one line, otherwise small text on up to two lines
+local function draw_line(rows, str, top, color)
+  local size = #str <= 10 and 2 or 1
+  local function plot(x, y, c)
+    if x >= 1 and x <= SCREEN_W and y >= 1 and y <= SCREEN_H then rows[y][x] = c end
+  end
+  local lines = {str}
+  if #str > 20 then
+    local cut = str:sub(1, 21):match("^.*()%s") or 21
+    lines = {str:sub(1, cut - 1), (str:sub(cut):gsub("^%s+", ""):sub(1, 20))}
+  end
+  local y0 = top + (20 - #lines * 8 * size) // 2
+  -- A shadow first, so the text is readable on a picture
+  for pass = picture and 1 or 2, 2 do
+    local shift, c = pass == 1 and 1 or 0, pass == 1 and BLACK or color
+    for n, line in ipairs(lines) do
+      for i = 1, #line do
+        local glyph = GLYPHS[line:byte(i)] or GLYPHS[63]
+        for row = 0, 7 do
+          for col = 0, 7 do
+            if glyph[row] >> col & 1 == 1 then
+              for dy = 1, size do
+                for dx = 1, size do
+                  plot(((i - 1) * 8 + col) * size + dx + shift,
+                    y0 + ((n - 1) * 8 + row) * size + dy + shift, c)
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+local screen_rows, screen_key
+local screen_version = 0 -- goes up when the picture on the screen changes
+
+local function compose_screen()
+  local lines, key = {}, {picture and tostring(picture) or ""}
+  for i = 1, 4 do
+    local color = WHITE
+    local str = cfg["line" .. i]:gsub("{(%w+)}", function(name)
+      local field = FIELDS[name]
+      if not field then return end
+      local value, field_color = field()
+      color = field_color or color
+      return value
+    end)
+    -- The font only has plain ASCII
+    str = str:gsub("[\194-\244][\128-\191]*", "?"):gsub("%c", " ")
+    lines[i] = {str, color}
+    key[#key + 1] = str .. color
+  end
+  key = table.concat(key, "\n")
+  if key == screen_key then return end
+  screen_key, screen_version = key, screen_version + 1
+  screen_rows = {}
+  for y = 1, SCREEN_H do
+    local row = {}
+    for x = 1, SCREEN_W do row[x] = picture and picture[y][x] or BLACK end
+    screen_rows[y] = row
+  end
+  for i, line in ipairs(lines) do draw_line(screen_rows, line[1], (i - 1) * 20, line[2]) end
+end
+
+local function tile_rows(source, tile)
+  local rows = {}
+  for y = 1, tile[4] do
+    rows[y] = table.concat(source[tile[2] + y], "", tile[1] + 1, tile[1] + tile[3])
+  end
+  return rows
+end
+
+-- Sends at most one changed tile per call
+local function update_screen()
+  if cfg.screen ~= "1" then return end
+  if cycle_is(4) or not screen_rows then compose_screen() end
+  if not out_dev or not r.SendMIDIMessageToHardware then return end
+  for i, tile in ipairs(TILES) do
+    if not sent_tiles[i] or sent_tiles[i].version ~= screen_version then
+      local rows = tile_rows(screen_rows, tile)
+      local content = table.concat(rows)
+      local changed = not sent_tiles[i] or sent_tiles[i].content ~= content
+      sent_tiles[i] = {version = screen_version, content = content}
+      if changed then
+        r.SendMIDIMessageToHardware(out_dev, tile_message(tile, rows))
+        return
+      end
+    end
+  end
+end
+
+local function clear_screen()
+  if not out_dev or not next(sent_tiles) or not r.SendMIDIMessageToHardware then return end
+  local blank = {}
+  for y = 1, SCREEN_H do
+    blank[y] = {}
+    for x = 1, SCREEN_W do blank[y][x] = BLACK end
+  end
+  for _, tile in ipairs(TILES) do
+    r.SendMIDIMessageToHardware(out_dev, tile_message(tile, tile_rows(blank, tile)))
+  end
+  sent_tiles = {}
+end
+
+------------------------------------------------------------------------------
 -- Input from the controller
 ------------------------------------------------------------------------------
 
@@ -644,7 +1045,10 @@ local function press(id)
   local m = maps[key_for(id, hw_shift)]
   -- Remember what was pressed even if it is unassigned, so its release is ignored
   held[id] = {map = m, next = r.time_precise() + 0.4}
-  if m then run_map(m) end
+  if m then
+    last_text = short_name(m)
+    run_map(m)
+  end
 end
 
 local function release(id)
@@ -662,7 +1066,10 @@ local function turn(id, steps)
     return
   end
   local m = maps[key_for(id, hw_shift)]
-  if m then for _ = 1, math.min(steps, 8) do run_map(m) end end
+  if m then
+    last_text = short_name(m)
+    for _ = 1, math.min(steps, 8) do run_map(m) end
+  end
 end
 
 local strip_active -- slider being moved, so the release can finish the same one
@@ -673,6 +1080,7 @@ local function apply_strip(done)
     if f and f.slider then
       strip_active = {f = f.slider, value = strip_value / 127, arg = m.arg or 1}
       f.slider.set(strip_active.value, false, strip_active.arg)
+      last_text = ("%s %d%%"):format(map_name(m), strip_value * 100 // 127)
     end
   end
   strip_value = nil
@@ -928,6 +1336,52 @@ local function import_mapping()
   say("Imported " .. path)
 end
 
+local function edit_screen_text()
+  local sep = "\n"
+  local captions = {"Line 1", "Line 2", "Line 3", "Line 4", "extrawidth=220", "separator=" .. sep}
+  local ok, values = r.GetUserInputs(FIELD_HELP, 4,
+    table.concat(captions, ","), table.concat({cfg.line1, cfg.line2, cfg.line3, cfg.line4}, sep))
+  if not ok then return end
+  local i = 0
+  for line in (values .. sep):gmatch("(.-)" .. sep) do
+    i = i + 1
+    if i <= 4 then cfg["line" .. i] = line:gsub("[\t\r]", " ") end
+  end
+end
+
+local function choose_picture()
+  local ok, path = r.GetUserFileNameForRead("", "Picture for the MPC screen (PNG or JPG)", "png")
+  if not ok then return end
+  if gfx.loadimg(2, path) < 0 then return say("REAPER could not open that picture") end
+  local w, h = gfx.getimgdim(2)
+  if w < 1 or h < 1 then return say("REAPER could not open that picture") end
+  -- Fill the screen and cut off what sticks out
+  local zoom = math.max(SCREEN_W / w, SCREEN_H / h)
+  local sw, sh = SCREEN_W / zoom, SCREEN_H / zoom
+  gfx.setimgdim(3, -1, -1)
+  gfx.setimgdim(3, SCREEN_W, SCREEN_H)
+  gfx.dest = 3
+  gfx.set(0, 0, 0, 1)
+  gfx.rect(0, 0, SCREEN_W, SCREEN_H, 1)
+  gfx.blit(2, 1, 0, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, SCREEN_W, SCREEN_H)
+  local data = {}
+  for y = 0, SCREEN_H - 1 do
+    for x = 0, SCREEN_W - 1 do
+      gfx.x, gfx.y = x, y
+      local R, G, B = gfx.getpixel()
+      data[#data + 1] = string.char(R * 255 // 1 | 0, G * 255 // 1 | 0, B * 255 // 1 | 0)
+    end
+  end
+  gfx.dest = -1
+  gfx.setimgdim(2, -1, -1)
+  r.RecursiveCreateDirectory(DATA_DIR, 0)
+  local f, err = io.open(PICTURE_FILE, "wb")
+  if not f then return say("Could not save the picture: " .. tostring(err)) end
+  f:write(table.concat(data))
+  f:close()
+  load_picture()
+end
+
 local function settings_menu(x, y)
   local items, handlers = {}, {}
   local function add(text, fn) items[#items + 1] = text; handlers[#handlers + 1] = fn end
@@ -946,6 +1400,20 @@ local function settings_menu(x, y)
   add("Detect input: press a button on the MPC", function() detecting = true end)
   devices("MIDI input", inputs(), "in_name")
   devices("MIDI output (lights)", outputs(), "out_name")
+  items[#items + 1] = ">MPC screen"
+  add((cfg.screen == "1" and "!" or "") .. "Use the MPC screen", function()
+    cfg.screen = cfg.screen == "1" and "0" or "1"
+    if cfg.screen == "0" then clear_screen() end
+  end)
+  add("Edit the text...", edit_screen_text)
+  add("Choose a picture...", choose_picture)
+  add((picture and "" or "#") .. "Remove the picture", function()
+    os.remove(PICTURE_FILE)
+    load_picture()
+  end)
+  add("<Restore the default text", function()
+    cfg.line1, cfg.line2, cfg.line3, cfg.line4 = "{state}", "{position}", "{track}", "{last}"
+  end)
   items[#items + 1] = ""
   add((cfg.shift_mod == "1" and "!" or "") .. "Use the Shift button for a second layer", function()
     cfg.shift_mod = cfg.shift_mod == "1" and "0" or "1"
@@ -1052,6 +1520,39 @@ local function draw_cell(id, x, y, w, h)
   if over(x, y, w, h) and clicked then selected = id end
 end
 
+-- Shows what the MPC screen shows. Drawn to image 1 only when it changes.
+local preview_version
+local function draw_preview(x, y)
+  if cfg.screen ~= "1" or not screen_rows then return end
+  if preview_version ~= screen_version then
+    preview_version = screen_version
+    gfx.setimgdim(1, SCREEN_W, SCREEN_H)
+    gfx.dest = 1
+    for row = 1, SCREEN_H do
+      local pixels, from = screen_rows[row], 1
+      for col = 2, SCREEN_W + 1 do
+        if pixels[col] ~= pixels[from] then
+          local R, G, B = pixels[from]:byte(1, 3)
+          gfx.set(R / 255, G / 255, B / 255, 1)
+          gfx.rect(from - 1, row - 1, col - from, 1, 1)
+          from = col
+        end
+      end
+    end
+    gfx.dest = -1
+  end
+  gfx.set(1, 1, 1, 1)
+  gfx.blit(1, 1, 0, 0, 0, SCREEN_W, SCREEN_H, px(x), px(y), px(SCREEN_W), px(SCREEN_H))
+  box(x - 1, y - 1, SCREEN_W + 2, SCREEN_H + 2, 0x4A4F57)
+  font(12)
+  text("MPC screen (click to edit)", x, y + 86, 164, 0x9AA3AD)
+  if over(x, y, SCREEN_W, SCREEN_H) and clicked then
+    edit_screen_text()
+    maps_changed()
+    skip_pending_midi()
+  end
+end
+
 local function draw_details(y)
   box(16, y, W - 32, 122, 0x1F2226, true)
   local c = by_id[selected]
@@ -1118,6 +1619,7 @@ local function draw()
   end
 
   draw_details(528)
+  draw_preview(1056, 538)
 
   -- Status line
   font(13)
@@ -1150,6 +1652,7 @@ end
 
 local function open_window()
   gfx.ext_retina = 1
+  preview_version = nil
   local w = tonumber(r.GetExtState(EXT, "w")) or W
   local h = tonumber(r.GetExtState(EXT, "h")) or H
   local x = tonumber(r.GetExtState(EXT, "x")) or 80
@@ -1177,7 +1680,7 @@ end
 -- Main loop
 ------------------------------------------------------------------------------
 
-local cycle, window_open = 0, false
+local window_open = false
 
 local function replaced() return r.GetExtState(EXT, "token") ~= token end
 
@@ -1190,7 +1693,9 @@ local function loop()
   read_midi()
   run_repeats()
   poll_action_picker()
+  check_overdub()
   if cycle % 2 == 0 then update_lights() end
+  update_screen()
   if window_open then
     if gfx.getchar() < 0 then
       visible = false
@@ -1207,7 +1712,11 @@ end
 
 local function on_exit()
   if window_open then close_window() end
-  if not replaced() then lights_off() end
+  if overdub then end_overdub() end
+  if not replaced() then
+    lights_off()
+    clear_screen()
+  end
   if r.set_action_options then r.set_action_options(8) end
 end
 
@@ -1229,6 +1738,7 @@ local function start()
       maps_changed()
     end
   end
+  load_picture()
   resolve_devices()
   skip_pending_midi()
   if r.GetExtState(EXT, "start_hidden") == "1" then
