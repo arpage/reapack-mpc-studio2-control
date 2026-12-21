@@ -1,9 +1,9 @@
 -- @description MPC Studio 2 Control
 -- @author arpage
--- @version 1.1.1
+-- @version 1.2.0
 -- @changelog
---   Send the MPC screen image in the same form as captures of the real thing
---   Add Settings > MPC screen > Test the screen and pads
+--   Show the transport state as an icon beside the position on the MPC screen
+--   The freed line shows the pad bank and tempo. Text you changed yourself is kept
 -- @link GitHub https://github.com/arpage/reapack-mpc-studio2-control
 -- @about
 --   # MPC Studio 2 Control
@@ -25,7 +25,7 @@
 
 local r = reaper
 local TITLE = "MPC Studio 2 Control"
-local VERSION = "1.1.1"
+local VERSION = "1.2.0"
 local EXT = "MPCStudio2Control"
 local MAIN_SECTION, MIDI_SECTION = 0, 32060
 
@@ -85,8 +85,10 @@ for i = 1, 16 do by_id["p" .. i] = {id = "p" .. i, name = "Pad " .. i, pad = i} 
 ------------------------------------------------------------------------------
 
 local maps = {}          -- key -> {type=, id=, arg=, rep=, color=}
+local DEFAULT_LINES = {"{icon} {position}", "{track}", "{bank}  {tempo}", "{last}"}
 local cfg = {in_name = "", out_name = "", shift_mod = "1",
-  screen = "1", line1 = "{state}", line2 = "{position}", line3 = "{track}", line4 = "{last}"}
+  screen = "1"}
+for i, line in ipairs(DEFAULT_LINES) do cfg["line" .. i] = line end
 local bank = 1
 local view_shift = false -- layer shown in the window
 local hw_shift = false   -- Shift held on the controller
@@ -512,7 +514,7 @@ local function ensure_extra(key)
 end
 
 local function write_file(path)
-  local lines = {"# " .. TITLE .. " mapping, version 2"}
+  local lines = {"# " .. TITLE .. " mapping, version 3"}
   local function sorted(t)
     local keys = {}
     for k in pairs(t) do keys[#keys + 1] = k end
@@ -557,6 +559,15 @@ local function read_file(path)
   if text:find("^# " .. TITLE .. " mapping, version 1%s") and old and old.type == "action" and old.id == "9" then
     new_maps["S:n80"] = new_maps["S:n80"] or old
     new_maps["N:n80"] = {type = "func", id = "overdub"}
+  end
+  -- Before version 3 the state was a word on its own line
+  local c = new_cfg
+  if text:find("^# " .. TITLE .. " mapping, version [12]%s")
+    and c.line1 == "{state}" and c.line2 == "{position}" then
+    c.line1, c.line2 = DEFAULT_LINES[1], ""
+    if c.line3 == "{track}" and c.line4 == "{last}" then
+      c.line2, c.line3 = DEFAULT_LINES[2], DEFAULT_LINES[3]
+    end
   end
   return new_maps, new_cfg
 end
@@ -931,12 +942,28 @@ local function load_picture()
   end
 end
 
+-- Transport icons are characters 1 to 5. inside(x, y) says whether a point is
+-- part of the icon, with x and y from -1 to 1.
+local function in_circle(x, y) return x * x + y * y <= 0.8 end
+local ICONS = {
+  {color = "\170\180\190", inside = function(x, y) return math.abs(x) < 0.76 and math.abs(y) < 0.76 end},
+  {color = "\70\230\90", inside = function(x, y) return x > -0.7 and math.abs(y) <= (0.9 - x) * 0.56 end},
+  {color = "\255\190\60", inside = function(x, y)
+    return math.abs(x) > 0.24 and math.abs(x) < 0.76 and math.abs(y) < 0.76
+  end},
+  {color = "\255\60\50", inside = in_circle},
+  {color = "\255\60\50", inside = function(x, y) -- overdub: record with a plus cut out
+    local ax, ay = math.abs(x), math.abs(y)
+    return in_circle(x, y) and not (ax < 0.13 and ay < 0.5 or ay < 0.13 and ax < 0.5)
+  end},
+}
+local STATE_NAMES = {"STOPPED", "PLAYING", "PAUSED", "RECORDING", "OVERDUB"}
+
 local function play_state()
   local p = r.GetPlayState()
-  if p & 4 == 4 then return overdub and "OVERDUB" or "RECORDING", "\255\60\50" end
-  if p & 2 == 2 then return "PAUSED", "\255\190\60" end
-  if p & 1 == 1 then return "PLAYING", "\70\230\90" end
-  return "STOPPED", "\170\180\190"
+  if p & 4 == 4 then return overdub and 5 or 4 end
+  if p & 2 == 2 then return 3 end
+  return p & 1 == 1 and 2 or 1
 end
 
 local function song_position()
@@ -944,7 +971,11 @@ local function song_position()
 end
 
 local FIELDS = {
-  state = play_state,
+  icon = function() return string.char(play_state()) end,
+  state = function()
+    local n = play_state()
+    return STATE_NAMES[n], ICONS[n].color
+  end,
   position = function() return (r.format_timestr_pos(song_position(), "", 2):gsub("%.%d+$", "")) end,
   time = function()
     local t = math.max(0, song_position())
@@ -963,7 +994,7 @@ local FIELDS = {
   bank = function() return "Bank " .. BANKS[bank] end,
   last = function() return last_text, "\255\178\62" end,
 }
-local FIELD_HELP = "Fields: {state} {position} {time} {tempo} {track} {project} {bank} {last}"
+local FIELD_HELP = "Fields: {icon} {state} {position} {time} {tempo} {track} {project} {bank} {last}"
 
 -- Large text if it fits on one line, otherwise small text on up to two lines
 local function draw_line(rows, str, top, color)
@@ -982,7 +1013,19 @@ local function draw_line(rows, str, top, color)
     local shift, c = pass == 1 and 1 or 0, pass == 1 and BLACK or color
     for n, line in ipairs(lines) do
       for i = 1, #line do
-        local glyph = GLYPHS[line:byte(i)] or GLYPHS[63]
+        local code = line:byte(i)
+        local icon = ICONS[code]
+        if icon then
+          local cells = 8 * size
+          for y = 1, cells do
+            for x = 1, cells do
+              if icon.inside((2 * x - 1) / cells - 1, (2 * y - 1) / cells - 1) then
+                plot((i - 1) * cells + x + shift, y0 + (n - 1) * 8 + y + shift, pass == 1 and BLACK or icon.color)
+              end
+            end
+          end
+        end
+        local glyph = icon and GLYPHS[32] or GLYPHS[code] or GLYPHS[63]
         for row = 0, 7 do
           for col = 0, 7 do
             if glyph[row] >> col & 1 == 1 then
@@ -1007,15 +1050,15 @@ local function compose_screen()
   local lines, key = {}, {picture and tostring(picture) or ""}
   for i = 1, 4 do
     local color = WHITE
-    local str = cfg["line" .. i]:gsub("{(%w+)}", function(name)
+    -- The font only has plain ASCII
+    local function plain(str) return (str:gsub("[\194-\244][\128-\191]*", "?"):gsub("%c", " ")) end
+    local str = plain(cfg["line" .. i]):gsub("{(%w+)}", function(name)
       local field = FIELDS[name]
       if not field then return end
       local value, field_color = field()
       color = field_color or color
-      return value
+      return name == "icon" and value or plain(value)
     end)
-    -- The font only has plain ASCII
-    str = str:gsub("[\194-\244][\128-\191]*", "?"):gsub("%c", " ")
     lines[i] = {str, color}
     key[#key + 1] = str .. color
   end
@@ -1472,7 +1515,7 @@ local function settings_menu(x, y)
     load_picture()
   end)
   add("<Restore the default text", function()
-    cfg.line1, cfg.line2, cfg.line3, cfg.line4 = "{state}", "{position}", "{track}", "{last}"
+    for i, line in ipairs(DEFAULT_LINES) do cfg["line" .. i] = line end
   end)
   items[#items + 1] = ""
   add((cfg.shift_mod == "1" and "!" or "") .. "Use the Shift button for a second layer", function()

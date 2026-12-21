@@ -42,7 +42,8 @@ The screen shows four lines of text, over a picture if you choose one. Click the
 
 | Field | Shows |
 | --- | --- |
-| `{state}` | Stopped, playing, paused, recording or overdub |
+| `{icon}` | Transport state as an icon: stop, play, pause, record, or record with a plus for overdub |
+| `{state}` | Transport state as a word |
 | `{position}` | Measure and beat |
 | `{time}` | Minutes and seconds |
 | `{tempo}` | Tempo |
