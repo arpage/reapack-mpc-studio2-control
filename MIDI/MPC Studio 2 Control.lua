@@ -1,9 +1,9 @@
 -- @description MPC Studio 2 Control
 -- @author arpage
--- @version 1.1.0
+-- @version 1.1.1
 -- @changelog
---   Show your own text and picture on the MPC screen
---   Overdub now records on top of existing MIDI. Shift + Overdub arms the selected tracks
+--   Send the MPC screen image in the same form as captures of the real thing
+--   Add Settings > MPC screen > Test the screen and pads
 -- @link GitHub https://github.com/arpage/reapack-mpc-studio2-control
 -- @about
 --   # MPC Studio 2 Control
@@ -25,6 +25,7 @@
 
 local r = reaper
 local TITLE = "MPC Studio 2 Control"
+local VERSION = "1.1.1"
 local EXT = "MPCStudio2Control"
 local MAIN_SECTION, MIDI_SECTION = 0, 32060
 
@@ -599,14 +600,16 @@ local function find_device(list, wanted)
   return best
 end
 
-local sent_cc, sent_pad, sent_tiles = {}, {}, {}
+local sent_cc, sent_pad = {}, {}
+local frame -- the screen image being sent, or the last one sent
+local test_until = 0 -- while testing, the screen and pads are all red
 
 local function resolve_devices()
   in_dev = find_device(inputs(), cfg.in_name)
   local out = find_device(outputs(), cfg.out_name)
   if out ~= out_dev then
     out_dev = out
-    sent_cc, sent_pad, sent_tiles = {}, {}, {} -- new or reconnected: light everything again
+    sent_cc, sent_pad, frame = {}, {}, nil -- new or reconnected: light everything again
   end
 end
 
@@ -639,6 +642,7 @@ local function exists(m)
 end
 
 local function pad_light(i, shift)
+  if r.time_precise() < test_until then return 127, 0, 0 end
   local id = "p" .. i
   local m = maps[key_for(id, shift)]
   if not m or not exists(m) then return 0, 0, 0 end
@@ -702,7 +706,8 @@ end
 ------------------------------------------------------------------------------
 
 local SCREEN_W, SCREEN_H = 160, 80
-local TILES = {{0, 0, 60, 60}, {60, 0, 60, 60}, {120, 0, 40, 60}, {0, 60, 60, 20}, {60, 60, 60, 20}, {120, 60, 40, 20}}
+-- x, y, width, height, in the order the MPC software sends them
+local TILES = {{0, 0, 60, 60}, {0, 60, 60, 20}, {60, 0, 60, 60}, {60, 60, 60, 20}, {120, 0, 40, 60}, {120, 60, 40, 20}}
 local PICTURE_FILE = DATA_DIR .. "/screen.rgb"
 local BLACK, WHITE = "\0\0\0", "\255\255\255"
 
@@ -765,16 +770,29 @@ local function reverse_bits(v, n)
   return out
 end
 
--- The fixed Huffman code from RFC 1951: symbol -> {bits, length}
-local SYMBOLS = {}
-for sym = 0, 287 do
-  local code, len
-  if sym < 144 then code, len = 0x30 + sym, 8
-  elseif sym < 256 then code, len = 0x190 + sym - 144, 9
-  elseif sym < 280 then code, len = sym - 256, 7
-  else code, len = 0xC0 + sym - 280, 8 end
-  SYMBOLS[sym] = {reverse_bits(code, len), len}
+-- One Huffman code for every image. It is the fixed code from RFC 1951 made
+-- valid as a dynamic block, because every captured image uses dynamic blocks.
+-- lengths (from 0) -> symbol -> {bits, length}
+local function huffman(lengths)
+  local codes, code = {}, 0
+  for len = 1, 9 do
+    for sym = 0, #lengths do
+      if lengths[sym] == len then
+        codes[sym] = {reverse_bits(code, len), len}
+        code = code + 1
+      end
+    end
+    code = code << 1
+  end
+  return codes
 end
+
+local SYMBOL_LENGTHS, DISTANCE_LENGTHS = {}, {}
+for sym = 0, 285 do
+  SYMBOL_LENGTHS[sym] = sym < 144 and 8 or sym < 256 and 9 or sym < 280 and 7 or sym < 284 and 8 or 7
+end
+for sym = 0, 29 do DISTANCE_LENGTHS[sym] = sym < 28 and 5 or 4 end
+local SYMBOLS, DISTANCE_CODES = huffman(SYMBOL_LENGTHS), huffman(DISTANCE_LENGTHS)
 
 -- length or distance -> {symbol, extra bit count, extra bits}
 local function range_table(max, first_value, first_symbol, group, last)
@@ -792,8 +810,13 @@ local DISTANCES = range_table(256, 1, 0, 2)
 
 -- Compresses by repeating the pixel to the left or the row above, which is
 -- all that text on a plain background needs.
-local function zlib(str, stride)
-  local out, acc, bits = {"\x78\x01"}, 3, 3 -- final block, fixed codes
+local function zlib(str, stride, pixel)
+  -- The header names the smallest window that holds the data, like the captures
+  local window = 0
+  while 256 << window < #str do window = window + 1 end
+  local header = (window << 4 | 8) << 8 | 0x40
+  header = header + (31 - header % 31) % 31
+  local out, acc, bits = {string.pack(">I2", header)}, 0, 0
   local function put(v, n)
     acc, bits = acc | v << bits, bits + n
     while bits >= 8 do
@@ -801,6 +824,21 @@ local function zlib(str, stride)
       acc, bits = acc >> 8, bits - 8
     end
   end
+  local function put_code(c) put(c[1], c[2]) end
+
+  put(1 | 2 << 1, 3)                -- final block, dynamic codes
+  put(286 - 257, 5); put(30 - 1, 5) -- symbol and distance counts
+  -- Codes for the code lengths, in the order RFC 1951 lists them
+  local order = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4}
+  local length_lengths = {[4] = 4, [5] = 4, [7] = 3, [8] = 1, [9] = 2}
+  put(#order - 4, 4)
+  for _, len in ipairs(order) do put(length_lengths[len] or 0, 3) end
+  local all = {}
+  for len = 0, 18 do all[len] = length_lengths[len] or 0 end
+  local length_codes = huffman(all)
+  for sym = 0, 285 do put_code(length_codes[SYMBOL_LENGTHS[sym]]) end
+  for sym = 0, 29 do put_code(length_codes[DISTANCE_LENGTHS[sym]]) end
+
   local function match(i, dist)
     if i <= dist then return 0 end
     local n = 0
@@ -809,38 +847,39 @@ local function zlib(str, stride)
   end
   local i = 1
   while i <= #str do
-    local len, dist = match(i, 3), 3
+    local len, dist = match(i, pixel), pixel
     if len < 258 then
       local up = match(i, stride)
       if up > len then len, dist = up, stride end
     end
     if len >= 3 then
       local l, d = LENGTHS[len], DISTANCES[dist]
-      put(SYMBOLS[l[1]][1], SYMBOLS[l[1]][2])
+      put_code(SYMBOLS[l[1]])
       put(l[3], l[2])
-      put(reverse_bits(d[1], 5), 5)
+      put_code(DISTANCE_CODES[d[1]])
       put(d[3], d[2])
       i = i + len
     else
-      local c = SYMBOLS[str:byte(i)]
-      put(c[1], c[2])
+      put_code(SYMBOLS[str:byte(i)])
       i = i + 1
     end
   end
-  put(SYMBOLS[256][1], SYMBOLS[256][2])
+  put_code(SYMBOLS[256])
   if bits > 0 then out[#out + 1] = string.char(acc & 255) end
   out[#out + 1] = string.pack(">I4", adler32(str))
   return table.concat(out)
 end
 
-local function png(rows, w, h)
+-- rows hold RGBA pixels, or RGB ones if rgb is true
+local function png(rows, w, h, rgb)
   local function chunk(kind, data)
     return string.pack(">I4", #data) .. kind .. data .. string.pack(">I4", crc32(kind .. data))
   end
   local raw = "\0" .. table.concat(rows, "\0") -- each row starts with filter type 0
   return "\x89PNG\r\n\x1a\n"
-    .. chunk("IHDR", string.pack(">I4I4BBBBB", w, h, 8, 2, 0, 0, 0))
-    .. chunk("IDAT", zlib(raw, w * 3 + 1))
+    .. chunk("IHDR", string.pack(">I4I4BBBBB", w, h, 8, rgb and 2 or 6, 0, 0, 0))
+    .. chunk("sBIT", rgb and "\8\8\8" or "\8\8\8\8")
+    .. chunk("IDAT", zlib(raw, w * (rgb and 3 or 4) + 1, rgb and 3 or 4))
     .. chunk("IEND", "")
 end
 
@@ -860,8 +899,15 @@ local function pack7(str)
 end
 
 local function tile_message(tile, rows)
-  local image = png(rows, tile[3], tile[4])
-  local data = pack7(string.pack("<BI2I2I2", 0x20, tile[1], tile[2], #image) .. image)
+  local function pack(image)
+    return pack7(string.pack("<BI2I2I2", 0x20, tile[1], tile[2], #image) .. image)
+  end
+  local data = pack(png(rows, tile[3], tile[4]))
+  if #data > 0x3FFF then -- too long for the length field, so leave out the alpha
+    local short = {}
+    for y, row in ipairs(rows) do short[y] = row:gsub("(...).", "%1") end
+    data = pack(png(short, tile[3], tile[4], true))
+  end
   return string.char(0xF0, 0x47, 0x7F, 0x4A, 0x04, #data >> 7, #data & 127) .. data .. "\xF7"
 end
 
@@ -974,46 +1020,53 @@ local function compose_screen()
     key[#key + 1] = str .. color
   end
   key = table.concat(key, "\n")
+  local testing = r.time_precise() < test_until
+  if testing then key = "test" end
   if key == screen_key then return end
   screen_key, screen_version = key, screen_version + 1
   screen_rows = {}
   for y = 1, SCREEN_H do
     local row = {}
-    for x = 1, SCREEN_W do row[x] = picture and picture[y][x] or BLACK end
+    for x = 1, SCREEN_W do row[x] = testing and "\255\0\0" or picture and picture[y][x] or BLACK end
     screen_rows[y] = row
   end
+  if testing then return end
   for i, line in ipairs(lines) do draw_line(screen_rows, line[1], (i - 1) * 20, line[2]) end
 end
 
 local function tile_rows(source, tile)
   local rows = {}
   for y = 1, tile[4] do
-    rows[y] = table.concat(source[tile[2] + y], "", tile[1] + 1, tile[1] + tile[3])
+    local rgb = table.concat(source[tile[2] + y], "", tile[1] + 1, tile[1] + tile[3])
+    rows[y] = rgb:gsub("...", "%0\255") -- opaque
   end
   return rows
 end
 
--- Sends at most one changed tile per call
+-- Sends the whole image, one tile per call, whenever it changes. Also sends it
+-- again now and then, in case the controller missed some of it.
+local tile_cache = {} -- tile number -> {content=, message=}
 local function update_screen()
   if cfg.screen ~= "1" then return end
   if cycle_is(4) or not screen_rows then compose_screen() end
   if not out_dev or not r.SendMIDIMessageToHardware then return end
-  for i, tile in ipairs(TILES) do
-    if not sent_tiles[i] or sent_tiles[i].version ~= screen_version then
-      local rows = tile_rows(screen_rows, tile)
-      local content = table.concat(rows)
-      local changed = not sent_tiles[i] or sent_tiles[i].content ~= content
-      sent_tiles[i] = {version = screen_version, content = content}
-      if changed then
-        r.SendMIDIMessageToHardware(out_dev, tile_message(tile, rows))
-        return
-      end
-    end
+  local now = r.time_precise()
+  if not frame or frame.next > #TILES and (frame.version ~= screen_version or now > frame.again) then
+    frame = {version = screen_version, rows = screen_rows, next = 1, again = now + 10}
   end
+  local i = frame.next
+  if i > #TILES then return end
+  local rows = tile_rows(frame.rows, TILES[i])
+  local content = table.concat(rows)
+  if not tile_cache[i] or tile_cache[i].content ~= content then
+    tile_cache[i] = {content = content, message = tile_message(TILES[i], rows)}
+  end
+  r.SendMIDIMessageToHardware(out_dev, tile_cache[i].message)
+  frame.next = i + 1
 end
 
 local function clear_screen()
-  if not out_dev or not next(sent_tiles) or not r.SendMIDIMessageToHardware then return end
+  if not out_dev or not frame or not r.SendMIDIMessageToHardware then return end
   local blank = {}
   for y = 1, SCREEN_H do
     blank[y] = {}
@@ -1022,7 +1075,7 @@ local function clear_screen()
   for _, tile in ipairs(TILES) do
     r.SendMIDIMessageToHardware(out_dev, tile_message(tile, tile_rows(blank, tile)))
   end
-  sent_tiles = {}
+  frame = nil
 end
 
 ------------------------------------------------------------------------------
@@ -1405,6 +1458,13 @@ local function settings_menu(x, y)
     cfg.screen = cfg.screen == "1" and "0" or "1"
     if cfg.screen == "0" then clear_screen() end
   end)
+  add("Test the screen and pads", function()
+    if not r.SendMIDIMessageToHardware then
+      return say("REAPER " .. r.GetAppVersion() .. " is too old for the pad lights and the screen", 20)
+    end
+    test_until = r.time_precise() + 8
+    say("For 8 seconds, the MPC's screen and all 16 pads should be red", 8)
+  end)
   add("Edit the text...", edit_screen_text)
   add("Choose a picture...", choose_picture)
   add((picture and "" or "#") .. "Remove the picture", function()
@@ -1657,7 +1717,7 @@ local function open_window()
   local h = tonumber(r.GetExtState(EXT, "h")) or H
   local x = tonumber(r.GetExtState(EXT, "x")) or 80
   local y = tonumber(r.GetExtState(EXT, "y")) or 80
-  gfx.init(TITLE, w, h, tonumber(r.GetExtState(EXT, "dock")) or 0, x, y)
+  gfx.init(TITLE .. " " .. VERSION, w, h, tonumber(r.GetExtState(EXT, "dock")) or 0, x, y)
   visible, edit_mode = true, true
 end
 

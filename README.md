@@ -53,6 +53,8 @@ The screen shows four lines of text, over a picture if you choose one. Click the
 
 Lines of up to 10 characters are shown large. The font has plain English characters only. PNG and JPG pictures work, and look sharpest at 160 x 80 pixels.
 
+If the screen stays on the Akai logo, use **Settings > MPC screen > Test the screen and pads**. The screen and all 16 pads should turn red for 8 seconds.
+
 ## Default mapping
 
 | Control | Normal | With Shift |
