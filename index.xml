@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<index version="1" name="MPC Studio 2 Control" commit="194224e179c0b709725abd43a04fc67dcb6e9d6e">
+  <category name="MIDI">
+    <reapack name="MPC Studio 2 Control.lua" type="script" desc="MPC Studio 2 Control">
+      <metadata>
+        <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0 \fswiss Helvetica;}{\f1 \fmodern Courier;}}
+{\colortbl;\red255\green0\blue0;\red0\green0\blue255;}
+\widowctrl\hyphauto
+
+{\pard \ql \f0 \sa180 \li0 \fi0 \outlinelevel0 \b \fs36 MPC Studio 2 Control\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 Maps every pad, button, the jog wheel and the touch strip of the Akai MPC Studio mk2 to REAPER actions, with pad and button light feedback.\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 \outlinelevel1 \b \fs32 Setup\par}
+{\pard \ql \f0 \sa0 \li360 \fi-360 1.\tx360\tab Quit the MPC software. It takes over the controller while it runs.\par}
+{\pard \ql \f0 \sa0 \li360 \fi-360 2.\tx360\tab In Preferences > MIDI Inputs, enable the MPC Studio "Public" port for control messages. In MIDI Outputs, enable the matching output.\par}
+{\pard \ql \f0 \sa0 \li360 \fi-360 3.\tx360\tab Run "MPC Studio 2 Control" from the action list.\sa180\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 In EDIT mode, touch a control on the MPC to select it, then pick an action. In LIVE mode, the controls run what you assigned.\par}
+}
+]]></description>
+        <link rel="website" href="https://github.com/arpage/reapack-mpc-studio2-control">GitHub</link>
+      </metadata>
+      <version name="1.0.0" author="arpage" time="2026-12-21T22:11:58Z">
+        <changelog><![CDATA[Initial release]]></changelog>
+        <source main="main">https://github.com/arpage/reapack-mpc-studio2-control/raw/194224e179c0b709725abd43a04fc67dcb6e9d6e/MIDI/MPC%20Studio%202%20Control.lua</source>
+      </version>
+    </reapack>
+  </category>
+</index>
