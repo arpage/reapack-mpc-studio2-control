@@ -32,6 +32,7 @@ If the script picks the wrong port, open **Settings > Detect input** and press a
 - The pads have eight banks, A to H. The bank buttons select A to D, and Shift selects E to H.
 - Each control can run a REAPER action (including your own scripts and custom actions), a MIDI editor action, or a built-in function such as "Select track 5".
 - The touch strip controls volume, pan, the last touched track FX parameter or the play rate.
+- The window shows the note each control sends as decimal / hex / name, such as `60 / 3C / C4`. The line at the bottom shows the last one received.
 - Any button the script doesn't know appears in the window when you press it, and you can map it too.
 
 **Settings** also has export and import, and an option to start with REAPER. That option adds a few marked lines to `Scripts/__startup.lua`. Turn it off before you uninstall.

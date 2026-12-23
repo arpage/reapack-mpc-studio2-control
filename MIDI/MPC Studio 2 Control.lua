@@ -1,9 +1,9 @@
 -- @description MPC Studio 2 Control
 -- @author arpage
--- @version 1.2.1
+-- @version 1.3.0
 -- @changelog
---   Play Start now pauses, and Shift + Locate returns to the start of the project
---   Saved mappings get both changes too, unless you had changed those buttons
+--   Show MIDI notes as decimal / hex / name, such as 60 / 3C / C4, for the last
+--   control pressed and for the selected control
 -- @link GitHub https://github.com/arpage/reapack-mpc-studio2-control
 -- @about
 --   # MPC Studio 2 Control
@@ -25,7 +25,7 @@
 
 local r = reaper
 local TITLE = "MPC Studio 2 Control"
-local VERSION = "1.2.1"
+local VERSION = "1.3.0"
 local EXT = "MPCStudio2Control"
 local MAIN_SECTION, MIDI_SECTION = 0, 32060
 
@@ -119,6 +119,30 @@ local last_text = ""
 local function notify(text)
   say(text)
   last_text = text
+end
+
+-- 60 -> "60 / 3C / C4". Middle C is C4, as in REAPER.
+local NOTE_NAMES = {[0] = "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}
+local function note_text(n)
+  return ("%d / %02X / %s%d"):format(n, n, NOTE_NAMES[n % 12], n // 12 - 1)
+end
+
+local function describe_midi(b1, b2, b3)
+  local kind, ch = b1 & 0xF0, (b1 & 0x0F) + 1
+  if kind == 0x90 then
+    return ("Last MIDI: note %s, velocity %d, channel %d"):format(note_text(b2), b3, ch)
+  elseif kind == 0xB0 then
+    return ("Last MIDI: CC %d / %02X, value %d, channel %d"):format(b2, b2, b3, ch)
+  end
+  return ("Last MIDI: %02X %02X %02X"):format(b1, b2, b3)
+end
+
+-- What a control sends, for the details panel
+local function control_midi(c)
+  if c.pad then return "Note " .. note_text(PAD_NOTES[c.pad]) .. ", channel 10" end
+  if c.note then return "Note " .. note_text(c.note) .. ", channel 1" end
+  local cc = c.id == "strip" and CC_STRIP or CC_JOG
+  return ("CC %d / %02X, channel 1"):format(cc, cc)
 end
 
 local function key_for(id, shift, b)
@@ -1259,9 +1283,10 @@ local function read_midi()
       end
       if dev == in_dev then
         got_midi = true
-        -- Pad pressure would hide the more useful messages
-        if b1 & 0xF0 ~= 0xA0 and b1 & 0xF0 ~= 0xD0 then
-          monitor = ("Last MIDI: %02X %02X %02X"):format(b1, b2, b3)
+        -- Releases and pad pressure would hide the more useful messages
+        local kind = b1 & 0xF0
+        if kind ~= 0x80 and kind ~= 0xA0 and kind ~= 0xD0 and not (kind == 0x90 and b3 == 0) then
+          monitor = describe_midi(b1, b2, b3)
         end
         on_midi(b1, b2, b3)
       end
@@ -1675,6 +1700,8 @@ local function draw_details(y)
   local where = c.name .. (c.pad and ", bank " .. BANKS[bank] or "") .. (view_shift and ", with Shift" or "")
   font(18, true)
   text(where, 30, y + 12, 400, 0xFFFFFF)
+  font(14)
+  text(control_midi(c), 440, y + 15, 400, 0x9AA3AD)
   font(16)
   local shift_key = c.note == NOTE_SHIFT and cfg.shift_mod == "1"
   text(shift_key and "Hold for the second layer. You can free this button under Settings."
