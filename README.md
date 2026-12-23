@@ -17,7 +17,7 @@ To remove it, uninstall the package in **Browse packages**, then remove the repo
 ## Connect the controller
 
 1. Quit the MPC software. It takes over the controller while it runs.
-2. In **Preferences > MIDI Inputs**, enable the MPC Studio's **Public** port for **control messages only**. To play notes with the pads as well, enable it as a normal input too. The pads then do both.
+2. In **Preferences > MIDI Inputs**, enable the MPC Studio's **Public** port for **control messages only**. Leave its normal input off, so the buttons' own notes don't reach your tracks. To play notes, see [Play notes](#play-notes).
 3. In **Preferences > MIDI Outputs**, enable the matching output. The lights need it.
 4. Run **MPC Studio 2 Control** from the action list.
 
@@ -36,6 +36,14 @@ If the script picks the wrong port, open **Settings > Detect input** and press a
 - Any button the script doesn't know appears in the window when you press it, and you can map it too.
 
 **Settings** also has export and import, and an option to start with REAPER. That option adds a few marked lines to `Scripts/__startup.lua`. Turn it off before you uninstall.
+
+## Play notes
+
+Any pad or button can play a note: choose **Built-in function > MIDI > Play note** and enter a number or a name, such as `36` or `C2`. Pad bank F starts with the 16 notes from C2 (bottom left) to D#3 (top right).
+
+The notes go where REAPER's virtual MIDI keyboard goes. Arm a track, turn on its input monitoring, and set its input to **MIDI > Virtual MIDI Keyboard** or **All MIDI Inputs**. They are sent on channel 1, with the velocity you play.
+
+A script runs about 30 times a second, so these notes can be up to about 1/30 second late.
 
 ## The MPC's screen
 
@@ -62,6 +70,7 @@ If the screen stays on the Akai logo, use **Settings > MPC screen > Test the scr
 | Control | Normal | With Shift |
 | --- | --- | --- |
 | Pads, banks A to E | Select, mute, solo, arm track 1 to 16, go to marker 1 to 16 | |
+| Pads, bank F | Notes C2 to D#3 | |
 | Rec, Stop, Play, Play Start | Record, stop, play, pause | |
 | Locate | Insert marker | Return to the start of the project |
 | Overdub | Record on top of existing MIDI | Arm the selected tracks |

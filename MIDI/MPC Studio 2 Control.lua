@@ -1,9 +1,9 @@
 -- @description MPC Studio 2 Control
 -- @author arpage
--- @version 1.3.0
+-- @version 1.4.0
 -- @changelog
---   Show MIDI notes as decimal / hex / name, such as 60 / 3C / C4, for the last
---   control pressed and for the selected control
+--   Add a "Play note" function for pads and buttons
+--   Pad bank F plays C2 to D#3, one semitone per pad from the bottom left
 -- @link GitHub https://github.com/arpage/reapack-mpc-studio2-control
 -- @about
 --   # MPC Studio 2 Control
@@ -25,7 +25,7 @@
 
 local r = reaper
 local TITLE = "MPC Studio 2 Control"
-local VERSION = "1.3.0"
+local VERSION = "1.4.0"
 local EXT = "MPCStudio2Control"
 local MAIN_SECTION, MIDI_SECTION = 0, 32060
 
@@ -125,6 +125,21 @@ end
 local NOTE_NAMES = {[0] = "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}
 local function note_text(n)
   return ("%d / %02X / %s%d"):format(n, n, NOTE_NAMES[n % 12], n // 12 - 1)
+end
+
+local function note_name(n) return NOTE_NAMES[n % 12] .. n // 12 - 1 end
+
+-- Accepts "36" or a name such as "C2", "f#3" or "Bb1"
+local function parse_note(str)
+  str = str:gsub("%s", "")
+  local n = math.tointeger(tonumber(str))
+  if not n then
+    local letter, sign, octave = str:match("^(%a)([#b]?)(%-?%d+)$")
+    local step = letter and ({C = 0, D = 2, E = 4, F = 5, G = 7, A = 9, B = 11})[letter:upper()]
+    if not step then return end
+    n = step + (sign == "#" and 1 or sign == "b" and -1 or 0) + (math.tointeger(tonumber(octave)) + 1) * 12
+  end
+  return n >= 0 and n <= 127 and n or nil
 end
 
 local function describe_midi(b1, b2, b3)
@@ -297,6 +312,18 @@ local FUNCS = {
     run = function(n) r.GoToRegion(0, n, true) end,
     exists = function(n) local _, _, count = r.CountProjectMarkers(0); return count >= n end,
     rgb = function() return 0, 127, 60 end},
+  note = {name = "Play note", arg = "Note (36 or C2)", parse = parse_note,
+    label = function(n) return "Play note " .. note_text(n) end,
+    -- Pads and buttons hold the note, see press(). This short one is for the rest.
+    run = function(n)
+      r.StuffMIDIMessage(0, 0x90, n, 100)
+      r.StuffMIDIMessage(0, 0x80, n, 0)
+    end,
+    rgb = function(n)
+      if n % 12 == 0 then return 127, 45, 0 end          -- C
+      if NOTE_NAMES[n % 12]:find("#") then return 70, 0, 127 end
+      return 0, 110, 90
+    end},
   play_start = {name = "Play from start of project",
     run = function() r.CSurf_GoStart(); r.OnPlayButton() end},
   overdub = {name = "Overdub onto existing MIDI", run = toggle_overdub,
@@ -368,6 +395,7 @@ local FUNC_MENU = {
   {"Selected track", {"vol_up", "vol_down", "pan_left", "pan_right"}},
   {"FX parameter", {"fx_up", "fx_down"}},
   {"Navigation", {"goto_marker", "goto_region"}},
+  {"MIDI", {"note"}},
   {"Transport", {"play_start", "overdub"}},
   {"Pad bank", {"bank_A", "bank_B", "bank_C", "bank_D", "bank_E", "bank_F", "bank_G", "bank_H"}},
   {"Touch strip", {"strip_next"}},
@@ -393,6 +421,7 @@ local function map_name(m)
   if not m then return "" end
   if m.type == "func" then
     local f = FUNCS[m.id]
+    if f and f.label then return f.label(m.arg or 1) end
     return f and f.name .. (f.arg and " " .. (m.arg or 1) or "") or "Unknown function"
   end
   local cache_key = m.type .. m.id
@@ -416,6 +445,7 @@ end
 
 -- Without the "Track: " style prefix, to fit the MPC screen
 local function short_name(m)
+  if m.type == "func" and m.id == "note" then return "Note " .. note_name(m.arg or 1) end
   local name = map_name(m)
   return m.type == "func" and name or name:match("^[%w %[%]]+: (.+)$") or name
 end
@@ -528,6 +558,7 @@ local function default_maps()
     fn("N:C:p" .. i, "track_solo", i)
     fn("N:D:p" .. i, "track_arm", i)
     fn("N:E:p" .. i, "goto_marker", i)
+    fn("N:F:p" .. i, "note", 35 + i) -- C2 to D#3
   end
   return m
 end
@@ -538,7 +569,7 @@ local function ensure_extra(key)
 end
 
 local function write_file(path)
-  local lines = {"# " .. TITLE .. " mapping, version 4"}
+  local lines = {"# " .. TITLE .. " mapping, version 5"}
   local function sorted(t)
     local keys = {}
     for k in pairs(t) do keys[#keys + 1] = k end
@@ -583,6 +614,13 @@ local function read_file(path)
   if text:find("^# " .. TITLE .. " mapping, version 1%s") and old and old.type == "action" and old.id == "9" then
     new_maps["S:n80"] = new_maps["S:n80"] or old
     new_maps["N:n80"] = {type = "func", id = "overdub"}
+  end
+  -- Before version 5 pad bank F was empty
+  if text:find("^# " .. TITLE .. " mapping, version [1-4]%s") then
+    for i = 1, 16 do
+      local key = "N:F:p" .. i
+      new_maps[key] = new_maps[key] or {type = "func", id = "note", arg = 35 + i}
+    end
   end
   -- Before version 4 Play Start played from the start of the project, and
   -- Shift + Locate moved the edit cursor to the play cursor
@@ -788,173 +826,176 @@ for code = 32, 126 do
   GLYPHS[code] = rows
 end
 
-local CRC = {}
-for n = 0, 255 do
-  local c = n
-  for _ = 1, 8 do c = c & 1 == 1 and 0xEDB88320 ~ c >> 1 or c >> 1 end
-  CRC[n] = c
-end
-
-local function crc32(str)
-  local c = 0xFFFFFFFF
-  for i = 1, #str do c = CRC[(c ~ str:byte(i)) & 255] ~ c >> 8 end
-  return c ~ 0xFFFFFFFF
-end
-
-local function adler32(str)
-  local a, b = 1, 0
-  for i = 1, #str do
-    a = (a + str:byte(i)) % 65521
-    b = (b + a) % 65521
+local tile_message
+do -- PNG encoder. The block also keeps this file under Lua's limit of 200 locals
+  local CRC = {}
+  for n = 0, 255 do
+    local c = n
+    for _ = 1, 8 do c = c & 1 == 1 and 0xEDB88320 ~ c >> 1 or c >> 1 end
+    CRC[n] = c
   end
-  return b << 16 | a
-end
 
-local function reverse_bits(v, n)
-  local out = 0
-  for _ = 1, n do out, v = out << 1 | v & 1, v >> 1 end
-  return out
-end
+  local function crc32(str)
+    local c = 0xFFFFFFFF
+    for i = 1, #str do c = CRC[(c ~ str:byte(i)) & 255] ~ c >> 8 end
+    return c ~ 0xFFFFFFFF
+  end
 
--- One Huffman code for every image. It is the fixed code from RFC 1951 made
--- valid as a dynamic block, because every captured image uses dynamic blocks.
--- lengths (from 0) -> symbol -> {bits, length}
-local function huffman(lengths)
-  local codes, code = {}, 0
-  for len = 1, 9 do
-    for sym = 0, #lengths do
-      if lengths[sym] == len then
-        codes[sym] = {reverse_bits(code, len), len}
-        code = code + 1
+  local function adler32(str)
+    local a, b = 1, 0
+    for i = 1, #str do
+      a = (a + str:byte(i)) % 65521
+      b = (b + a) % 65521
+    end
+    return b << 16 | a
+  end
+
+  local function reverse_bits(v, n)
+    local out = 0
+    for _ = 1, n do out, v = out << 1 | v & 1, v >> 1 end
+    return out
+  end
+
+  -- One Huffman code for every image. It is the fixed code from RFC 1951 made
+  -- valid as a dynamic block, because every captured image uses dynamic blocks.
+  -- lengths (from 0) -> symbol -> {bits, length}
+  local function huffman(lengths)
+    local codes, code = {}, 0
+    for len = 1, 9 do
+      for sym = 0, #lengths do
+        if lengths[sym] == len then
+          codes[sym] = {reverse_bits(code, len), len}
+          code = code + 1
+        end
+      end
+      code = code << 1
+    end
+    return codes
+  end
+
+  local SYMBOL_LENGTHS, DISTANCE_LENGTHS = {}, {}
+  for sym = 0, 285 do
+    SYMBOL_LENGTHS[sym] = sym < 144 and 8 or sym < 256 and 9 or sym < 280 and 7 or sym < 284 and 8 or 7
+  end
+  for sym = 0, 29 do DISTANCE_LENGTHS[sym] = sym < 28 and 5 or 4 end
+  local SYMBOLS, DISTANCE_CODES = huffman(SYMBOL_LENGTHS), huffman(DISTANCE_LENGTHS)
+
+  -- length or distance -> {symbol, extra bit count, extra bits}
+  local function range_table(max, first_value, first_symbol, group, last)
+    local t, value, sym, n = {}, first_value, first_symbol, 0
+    while value <= max do
+      local extra = math.max(0, n // group - 1)
+      for i = 0, (1 << extra) - 1 do t[value + i] = {sym, extra, i} end
+      value, sym, n = value + (1 << extra), sym + 1, n + 1
+    end
+    if last then t[max] = last end
+    return t
+  end
+  local LENGTHS = range_table(258, 3, 257, 4, {285, 0, 0})
+  local DISTANCES = range_table(256, 1, 0, 2)
+
+  -- Compresses by repeating the pixel to the left or the row above, which is
+  -- all that text on a plain background needs.
+  local function zlib(str, stride, pixel)
+    -- The header names the smallest window that holds the data, like the captures
+    local window = 0
+    while 256 << window < #str do window = window + 1 end
+    local header = (window << 4 | 8) << 8 | 0x40
+    header = header + (31 - header % 31) % 31
+    local out, acc, bits = {string.pack(">I2", header)}, 0, 0
+    local function put(v, n)
+      acc, bits = acc | v << bits, bits + n
+      while bits >= 8 do
+        out[#out + 1] = string.char(acc & 255)
+        acc, bits = acc >> 8, bits - 8
       end
     end
-    code = code << 1
-  end
-  return codes
-end
+    local function put_code(c) put(c[1], c[2]) end
 
-local SYMBOL_LENGTHS, DISTANCE_LENGTHS = {}, {}
-for sym = 0, 285 do
-  SYMBOL_LENGTHS[sym] = sym < 144 and 8 or sym < 256 and 9 or sym < 280 and 7 or sym < 284 and 8 or 7
-end
-for sym = 0, 29 do DISTANCE_LENGTHS[sym] = sym < 28 and 5 or 4 end
-local SYMBOLS, DISTANCE_CODES = huffman(SYMBOL_LENGTHS), huffman(DISTANCE_LENGTHS)
+    put(1 | 2 << 1, 3)                -- final block, dynamic codes
+    put(286 - 257, 5); put(30 - 1, 5) -- symbol and distance counts
+    -- Codes for the code lengths, in the order RFC 1951 lists them
+    local order = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4}
+    local length_lengths = {[4] = 4, [5] = 4, [7] = 3, [8] = 1, [9] = 2}
+    put(#order - 4, 4)
+    for _, len in ipairs(order) do put(length_lengths[len] or 0, 3) end
+    local all = {}
+    for len = 0, 18 do all[len] = length_lengths[len] or 0 end
+    local length_codes = huffman(all)
+    for sym = 0, 285 do put_code(length_codes[SYMBOL_LENGTHS[sym]]) end
+    for sym = 0, 29 do put_code(length_codes[DISTANCE_LENGTHS[sym]]) end
 
--- length or distance -> {symbol, extra bit count, extra bits}
-local function range_table(max, first_value, first_symbol, group, last)
-  local t, value, sym, n = {}, first_value, first_symbol, 0
-  while value <= max do
-    local extra = math.max(0, n // group - 1)
-    for i = 0, (1 << extra) - 1 do t[value + i] = {sym, extra, i} end
-    value, sym, n = value + (1 << extra), sym + 1, n + 1
-  end
-  if last then t[max] = last end
-  return t
-end
-local LENGTHS = range_table(258, 3, 257, 4, {285, 0, 0})
-local DISTANCES = range_table(256, 1, 0, 2)
-
--- Compresses by repeating the pixel to the left or the row above, which is
--- all that text on a plain background needs.
-local function zlib(str, stride, pixel)
-  -- The header names the smallest window that holds the data, like the captures
-  local window = 0
-  while 256 << window < #str do window = window + 1 end
-  local header = (window << 4 | 8) << 8 | 0x40
-  header = header + (31 - header % 31) % 31
-  local out, acc, bits = {string.pack(">I2", header)}, 0, 0
-  local function put(v, n)
-    acc, bits = acc | v << bits, bits + n
-    while bits >= 8 do
-      out[#out + 1] = string.char(acc & 255)
-      acc, bits = acc >> 8, bits - 8
+    local function match(i, dist)
+      if i <= dist then return 0 end
+      local n = 0
+      while n < 258 and i + n <= #str and str:byte(i + n) == str:byte(i + n - dist) do n = n + 1 end
+      return n
     end
-  end
-  local function put_code(c) put(c[1], c[2]) end
-
-  put(1 | 2 << 1, 3)                -- final block, dynamic codes
-  put(286 - 257, 5); put(30 - 1, 5) -- symbol and distance counts
-  -- Codes for the code lengths, in the order RFC 1951 lists them
-  local order = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4}
-  local length_lengths = {[4] = 4, [5] = 4, [7] = 3, [8] = 1, [9] = 2}
-  put(#order - 4, 4)
-  for _, len in ipairs(order) do put(length_lengths[len] or 0, 3) end
-  local all = {}
-  for len = 0, 18 do all[len] = length_lengths[len] or 0 end
-  local length_codes = huffman(all)
-  for sym = 0, 285 do put_code(length_codes[SYMBOL_LENGTHS[sym]]) end
-  for sym = 0, 29 do put_code(length_codes[DISTANCE_LENGTHS[sym]]) end
-
-  local function match(i, dist)
-    if i <= dist then return 0 end
-    local n = 0
-    while n < 258 and i + n <= #str and str:byte(i + n) == str:byte(i + n - dist) do n = n + 1 end
-    return n
-  end
-  local i = 1
-  while i <= #str do
-    local len, dist = match(i, pixel), pixel
-    if len < 258 then
-      local up = match(i, stride)
-      if up > len then len, dist = up, stride end
+    local i = 1
+    while i <= #str do
+      local len, dist = match(i, pixel), pixel
+      if len < 258 then
+        local up = match(i, stride)
+        if up > len then len, dist = up, stride end
+      end
+      if len >= 3 then
+        local l, d = LENGTHS[len], DISTANCES[dist]
+        put_code(SYMBOLS[l[1]])
+        put(l[3], l[2])
+        put_code(DISTANCE_CODES[d[1]])
+        put(d[3], d[2])
+        i = i + len
+      else
+        put_code(SYMBOLS[str:byte(i)])
+        i = i + 1
+      end
     end
-    if len >= 3 then
-      local l, d = LENGTHS[len], DISTANCES[dist]
-      put_code(SYMBOLS[l[1]])
-      put(l[3], l[2])
-      put_code(DISTANCE_CODES[d[1]])
-      put(d[3], d[2])
-      i = i + len
-    else
-      put_code(SYMBOLS[str:byte(i)])
-      i = i + 1
+    put_code(SYMBOLS[256])
+    if bits > 0 then out[#out + 1] = string.char(acc & 255) end
+    out[#out + 1] = string.pack(">I4", adler32(str))
+    return table.concat(out)
+  end
+
+  -- rows hold RGBA pixels, or RGB ones if rgb is true
+  local function png(rows, w, h, rgb)
+    local function chunk(kind, data)
+      return string.pack(">I4", #data) .. kind .. data .. string.pack(">I4", crc32(kind .. data))
     end
+    local raw = "\0" .. table.concat(rows, "\0") -- each row starts with filter type 0
+    return "\x89PNG\r\n\x1a\n"
+      .. chunk("IHDR", string.pack(">I4I4BBBBB", w, h, 8, rgb and 2 or 6, 0, 0, 0))
+      .. chunk("sBIT", rgb and "\8\8\8" or "\8\8\8\8")
+      .. chunk("IDAT", zlib(raw, w * (rgb and 3 or 4) + 1, rgb and 3 or 4))
+      .. chunk("IEND", "")
   end
-  put_code(SYMBOLS[256])
-  if bits > 0 then out[#out + 1] = string.char(acc & 255) end
-  out[#out + 1] = string.pack(">I4", adler32(str))
-  return table.concat(out)
-end
 
--- rows hold RGBA pixels, or RGB ones if rgb is true
-local function png(rows, w, h, rgb)
-  local function chunk(kind, data)
-    return string.pack(">I4", #data) .. kind .. data .. string.pack(">I4", crc32(kind .. data))
-  end
-  local raw = "\0" .. table.concat(rows, "\0") -- each row starts with filter type 0
-  return "\x89PNG\r\n\x1a\n"
-    .. chunk("IHDR", string.pack(">I4I4BBBBB", w, h, 8, rgb and 2 or 6, 0, 0, 0))
-    .. chunk("sBIT", rgb and "\8\8\8" or "\8\8\8\8")
-    .. chunk("IDAT", zlib(raw, w * (rgb and 3 or 4) + 1, rgb and 3 or 4))
-    .. chunk("IEND", "")
-end
-
--- SysEx bytes only hold 7 bits, so each group of 7 bytes follows one byte that
--- carries their top bits.
-local function pack7(str)
-  local out = {}
-  for i = 1, #str, 7 do
-    local top, group = 0, {str:byte(i, i + 6)}
-    for j, v in ipairs(group) do
-      top = top | (v >> 7) << (j - 1)
-      group[j] = v & 127
+  -- SysEx bytes only hold 7 bits, so each group of 7 bytes follows one byte that
+  -- carries their top bits.
+  local function pack7(str)
+    local out = {}
+    for i = 1, #str, 7 do
+      local top, group = 0, {str:byte(i, i + 6)}
+      for j, v in ipairs(group) do
+        top = top | (v >> 7) << (j - 1)
+        group[j] = v & 127
+      end
+      out[#out + 1] = string.char(top, table.unpack(group))
     end
-    out[#out + 1] = string.char(top, table.unpack(group))
+    return table.concat(out)
   end
-  return table.concat(out)
-end
 
-local function tile_message(tile, rows)
-  local function pack(image)
-    return pack7(string.pack("<BI2I2I2", 0x20, tile[1], tile[2], #image) .. image)
+  function tile_message(tile, rows)
+    local function pack(image)
+      return pack7(string.pack("<BI2I2I2", 0x20, tile[1], tile[2], #image) .. image)
+    end
+    local data = pack(png(rows, tile[3], tile[4]))
+    if #data > 0x3FFF then -- too long for the length field, so leave out the alpha
+      local short = {}
+      for y, row in ipairs(rows) do short[y] = row:gsub("(...).", "%1") end
+      data = pack(png(short, tile[3], tile[4], true))
+    end
+    return string.char(0xF0, 0x47, 0x7F, 0x4A, 0x04, #data >> 7, #data & 127) .. data .. "\xF7"
   end
-  local data = pack(png(rows, tile[3], tile[4]))
-  if #data > 0x3FFF then -- too long for the length field, so leave out the alpha
-    local short = {}
-    for y, row in ipairs(rows) do short[y] = row:gsub("(...).", "%1") end
-    data = pack(png(short, tile[3], tile[4], true))
-  end
-  return string.char(0xF0, 0x47, 0x7F, 0x4A, 0x04, #data >> 7, #data & 127) .. data .. "\xF7"
 end
 
 local picture -- 80 rows of 160 pixels, each a 3 byte string
@@ -1162,7 +1203,23 @@ end
 
 local function editing() return visible and edit_mode or prompt ~= nil end
 
-local function press(id)
+-- Notes go to the same place as REAPER's virtual MIDI keyboard, on channel 1
+local function stop_note(h)
+  if h and h.note then
+    r.StuffMIDIMessage(0, 0x80, h.note, 0)
+    h.note = nil
+  end
+end
+
+local function release_all()
+  for _, h in pairs(held) do stop_note(h) end
+  held, hw_shift = {}, false
+end
+
+local plain_input = false -- the MPC is also a normal MIDI input for tracks
+local warned = false
+
+local function press(id, velocity)
   flash[id] = r.time_precise() + 0.15
   if id == "n" .. NOTE_SHIFT and cfg.shift_mod == "1" then
     hw_shift = true
@@ -1175,14 +1232,24 @@ local function press(id)
   end
   local m = maps[key_for(id, hw_shift)]
   -- Remember what was pressed even if it is unassigned, so its release is ignored
+  stop_note(held[id])
   held[id] = {map = m, next = r.time_precise() + 0.4}
-  if m then
+  if m and m.type == "func" and m.id == "note" then
+    last_text = short_name(m)
+    held[id].note = m.arg or 1
+    r.StuffMIDIMessage(0, 0x90, held[id].note, velocity)
+    if plain_input and not warned then
+      warned = true
+      say("Tracks may also hear the pad's own note. Turn off Enable input for the MPC in Preferences > MIDI Inputs", 15)
+    end
+  elseif m then
     last_text = short_name(m)
     run_map(m)
   end
 end
 
 local function release(id)
+  stop_note(held[id])
   held[id] = nil
   if id == "n" .. NOTE_SHIFT and cfg.shift_mod == "1" then
     hw_shift = false
@@ -1235,7 +1302,7 @@ local function on_midi(b1, b2, b3)
       return
     end
     if b2 == NOTE_TOUCH and ch == 1 and not down then apply_strip(true) end
-    if down then press(id) else release(id) end
+    if down then press(id, b3) else release(id) end
   elseif kind == 0xB0 and ch == 1 then
     if b2 == CC_JOG and b3 ~= 0 then
       if b3 < 64 then turn("jogR", b3) else turn("jogL", 128 - b3) end
@@ -1261,7 +1328,7 @@ local function read_midi()
     local seq, buf, _, dev = r.MIDI_GetRecentInputEvent(i)
     if seq == 0 or seq == last_seq then break end
     if i == 0 then newest = seq end
-    events[#events + 1] = {buf, dev & 0xFFFF}
+    events[#events + 1] = {buf, dev & 0xFFFF, dev & 0x10000 == 0}
     i = i + 1
   end
   last_seq = newest
@@ -1283,6 +1350,7 @@ local function read_midi()
       end
       if dev == in_dev then
         got_midi = true
+        plain_input = events[n][3]
         -- Releases and pad pressure would hide the more useful messages
         local kind = b1 & 0xF0
         if kind ~= 0x80 and kind ~= 0xA0 and kind ~= 0xD0 and not (kind == 0x90 and b3 == 0) then
@@ -1298,7 +1366,7 @@ end
 local function run_repeats()
   local now = r.time_precise()
   for _, h in pairs(held) do
-    if h.map and h.map.rep and now >= h.next then
+    if h.map and h.map.rep and not h.note and now >= h.next then
       h.next = now + 0.1
       run_map(h.map)
     end
@@ -1347,7 +1415,7 @@ end
 local function show_menu(x, y, str)
   gfx.x, gfx.y = x, y
   local choice = gfx.showmenu(str)
-  held, hw_shift = {}, false
+  release_all()
   skip_pending_midi()
   return choice
 end
@@ -1368,12 +1436,15 @@ local function pick_function(x, y)
   if not id then return end
   local arg
   if FUNCS[id].arg then
+    local f = FUNCS[id]
     local default = by_id[selected].pad or 1
+    if f.parse then default = note_name(35 + default) end
     local ok, text = r.GetUserInputs(FUNCS[id].name, 1, FUNCS[id].arg, tostring(default))
-    arg = ok and math.tointeger(tonumber(text))
+    arg = ok and (f.parse or function(v) return math.tointeger(tonumber(v)) end)(text)
     skip_pending_midi()
     if not ok then return end
-    if not arg or arg < 1 then return say("Please enter a whole number from 1 up") end
+    if f.parse and not arg then return say("Please enter a note from 0 to 127, or a name such as C2") end
+    if not arg or arg < 1 and not f.parse then return say("Please enter a whole number from 1 up") end
   end
   assign(key_for(selected, view_shift), {type = "func", id = id, arg = arg})
 end
@@ -1714,7 +1785,7 @@ local function draw_details(y)
   if ui_button("Built-in function...", 366, by, 160, 32) then pick_function(px(366), px(by + 32)) end
   local turns = selected == "jogL" or selected == "jogR"
   if ui_button("Repeat while held: " .. (m and m.rep and "on" or "off"), 534, by, 180, 32, false,
-      not m or strip or turns) then
+      not m or strip or turns or m.id == "note") then
     m.rep = not m.rep or nil
     maps_changed()
   end
@@ -1732,7 +1803,10 @@ local function draw()
   gfx.rect(0, 0, gfx.w, gfx.h, 1)
 
   -- Header
-  if ui_button("EDIT", 16, 12, 80, 30, edit_mode) then edit_mode, held = true, {} end
+  if ui_button("EDIT", 16, 12, 80, 30, edit_mode) then
+    release_all()
+    edit_mode = true
+  end
   if ui_button("LIVE", 96, 12, 80, 30, not edit_mode) then edit_mode, view_shift = false, false end
   font(14)
   text(edit_mode and "Touch a control on the MPC to select it" or "The MPC runs your assignments",
@@ -1852,6 +1926,7 @@ local function loop()
 end
 
 local function on_exit()
+  release_all()
   if window_open then close_window() end
   if overdub then end_overdub() end
   if not replaced() then
