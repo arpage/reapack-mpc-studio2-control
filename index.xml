@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="MPC Studio 2 Control" commit="0bdd4cd40aee77b7d00dc90d2139b7216da88fe5">
+<index version="1" name="MPC Studio 2 Control" commit="e55428a64a88f44ead6fbe35024604d9f780bd60">
   <category name="MIDI">
     <reapack name="MPC Studio 2 Control.lua" type="script" desc="MPC Studio 2 Control">
       <metadata>
@@ -52,6 +52,10 @@ control pressed and for the selected control]]></changelog>
         <changelog><![CDATA[Add a "Play note" function for pads and buttons
 Pad bank F plays C2 to D#3, one semitone per pad from the bottom left]]></changelog>
         <source main="main">https://github.com/arpage/reapack-mpc-studio2-control/raw/0bdd4cd40aee77b7d00dc90d2139b7216da88fe5/MIDI/MPC%20Studio%202%20Control.lua</source>
+      </version>
+      <version name="1.4.1" author="arpage" time="2026-12-24T22:48:55Z">
+        <changelog><![CDATA[Pad bank F is empty again. Notes you assigned yourself are kept]]></changelog>
+        <source main="main">https://github.com/arpage/reapack-mpc-studio2-control/raw/e55428a64a88f44ead6fbe35024604d9f780bd60/MIDI/MPC%20Studio%202%20Control.lua</source>
       </version>
     </reapack>
   </category>
