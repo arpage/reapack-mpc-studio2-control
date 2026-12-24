@@ -1,9 +1,8 @@
 -- @description MPC Studio 2 Control
 -- @author arpage
--- @version 1.4.0
+-- @version 1.4.1
 -- @changelog
---   Add a "Play note" function for pads and buttons
---   Pad bank F plays C2 to D#3, one semitone per pad from the bottom left
+--   Pad bank F is empty again. Notes you assigned yourself are kept
 -- @link GitHub https://github.com/arpage/reapack-mpc-studio2-control
 -- @about
 --   # MPC Studio 2 Control
@@ -25,7 +24,7 @@
 
 local r = reaper
 local TITLE = "MPC Studio 2 Control"
-local VERSION = "1.4.0"
+local VERSION = "1.4.1"
 local EXT = "MPCStudio2Control"
 local MAIN_SECTION, MIDI_SECTION = 0, 32060
 
@@ -558,7 +557,6 @@ local function default_maps()
     fn("N:C:p" .. i, "track_solo", i)
     fn("N:D:p" .. i, "track_arm", i)
     fn("N:E:p" .. i, "goto_marker", i)
-    fn("N:F:p" .. i, "note", 35 + i) -- C2 to D#3
   end
   return m
 end
@@ -569,7 +567,7 @@ local function ensure_extra(key)
 end
 
 local function write_file(path)
-  local lines = {"# " .. TITLE .. " mapping, version 5"}
+  local lines = {"# " .. TITLE .. " mapping, version 6"}
   local function sorted(t)
     local keys = {}
     for k in pairs(t) do keys[#keys + 1] = k end
@@ -615,11 +613,12 @@ local function read_file(path)
     new_maps["S:n80"] = new_maps["S:n80"] or old
     new_maps["N:n80"] = {type = "func", id = "overdub"}
   end
-  -- Before version 5 pad bank F was empty
-  if text:find("^# " .. TITLE .. " mapping, version [1-4]%s") then
+  -- Version 5 filled pad bank F with the notes C2 to D#3
+  if text:find("^# " .. TITLE .. " mapping, version 5%s") then
     for i = 1, 16 do
       local key = "N:F:p" .. i
-      new_maps[key] = new_maps[key] or {type = "func", id = "note", arg = 35 + i}
+      local m = new_maps[key]
+      if m and m.type == "func" and m.id == "note" and m.arg == 35 + i then new_maps[key] = nil end
     end
   end
   -- Before version 4 Play Start played from the start of the project, and

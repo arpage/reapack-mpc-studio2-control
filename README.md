@@ -39,7 +39,7 @@ If the script picks the wrong port, open **Settings > Detect input** and press a
 
 ## Play notes
 
-Any pad or button can play a note: choose **Built-in function > MIDI > Play note** and enter a number or a name, such as `36` or `C2`. Pad bank F starts with the 16 notes from C2 (bottom left) to D#3 (top right).
+Any pad or button can play a note: choose **Built-in function > MIDI > Play note** and enter a number or a name, such as `36` or `C2`.
 
 The notes go where REAPER's virtual MIDI keyboard goes. Arm a track, turn on its input monitoring, and set its input to **MIDI > Virtual MIDI Keyboard** or **All MIDI Inputs**. They are sent on channel 1, with the velocity you play.
 
@@ -70,7 +70,6 @@ If the screen stays on the Akai logo, use **Settings > MPC screen > Test the scr
 | Control | Normal | With Shift |
 | --- | --- | --- |
 | Pads, banks A to E | Select, mute, solo, arm track 1 to 16, go to marker 1 to 16 | |
-| Pads, bank F | Notes C2 to D#3 | |
 | Rec, Stop, Play, Play Start | Record, stop, play, pause | |
 | Locate | Insert marker | Return to the start of the project |
 | Overdub | Record on top of existing MIDI | Arm the selected tracks |
