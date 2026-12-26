@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="MPC Studio 2 Control" commit="e55428a64a88f44ead6fbe35024604d9f780bd60">
+<index version="1" name="MPC Studio 2 Control" commit="f082d7fbd9b1ab063a86f4d41d4568d7e983e6ff">
   <category name="MIDI">
     <reapack name="MPC Studio 2 Control.lua" type="script" desc="MPC Studio 2 Control">
       <metadata>
@@ -56,6 +56,10 @@ Pad bank F plays C2 to D#3, one semitone per pad from the bottom left]]></change
       <version name="1.4.1" author="arpage" time="2026-12-24T22:48:55Z">
         <changelog><![CDATA[Pad bank F is empty again. Notes you assigned yourself are kept]]></changelog>
         <source main="main">https://github.com/arpage/reapack-mpc-studio2-control/raw/e55428a64a88f44ead6fbe35024604d9f780bd60/MIDI/MPC%20Studio%202%20Control.lua</source>
+      </version>
+      <version name="1.5.0" author="arpage" time="2026-12-26T00:43:03Z">
+        <changelog><![CDATA[Lay out the window like the MPC Studio's front panel]]></changelog>
+        <source main="main">https://github.com/arpage/reapack-mpc-studio2-control/raw/f082d7fbd9b1ab063a86f4d41d4568d7e983e6ff/MIDI/MPC%20Studio%202%20Control.lua</source>
       </version>
     </reapack>
   </category>
