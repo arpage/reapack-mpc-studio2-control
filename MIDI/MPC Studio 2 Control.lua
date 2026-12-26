@@ -1,8 +1,8 @@
 -- @description MPC Studio 2 Control
 -- @author arpage
--- @version 1.4.1
+-- @version 1.5.0
 -- @changelog
---   Pad bank F is empty again. Notes you assigned yourself are kept
+--   Lay out the window like the MPC Studio's front panel
 -- @link GitHub https://github.com/arpage/reapack-mpc-studio2-control
 -- @about
 --   # MPC Studio 2 Control
@@ -24,7 +24,7 @@
 
 local r = reaper
 local TITLE = "MPC Studio 2 Control"
-local VERSION = "1.4.1"
+local VERSION = "1.5.0"
 local EXT = "MPCStudio2Control"
 local MAIN_SECTION, MIDI_SECTION = 0, 32060
 
@@ -45,8 +45,8 @@ local BANKS = {"A", "B", "C", "D", "E", "F", "G", "H"}
 
 -- led: 1 = one colour (0 off, 1 dim, 2 full)
 --      2 = two colours (0 off, 1/2 dim, 3/4 full)
-local GRID = {
-  {"n0", "Touch Strip", 2}, {"strip", "Strip slide"}, {"n78", "Strip touch"},
+local CONTROLS = {
+  {"n0", "Touch Strip", 2}, {"strip", "Strip"}, {"n78", "Touch"},
   {"jogL", "Jog left"}, {"n111", "Jog press"}, {"jogR", "Jog right"},
 
   {"n52", "Main", 2}, {"n50", "Browse", 2}, {"n114", "Mode", 1},
@@ -76,7 +76,7 @@ local function add_control(id, name, led)
   controls[#controls + 1], by_id[id] = c, c
   return c
 end
-for _, g in ipairs(GRID) do add_control(g[1], g[2], g[3]) end
+for _, g in ipairs(CONTROLS) do add_control(g[1], g[2], g[3]) end
 for i = 1, 16 do by_id["p" .. i] = {id = "p" .. i, name = "Pad " .. i, pad = i} end
 
 ------------------------------------------------------------------------------
@@ -1652,7 +1652,48 @@ end
 -- Window
 ------------------------------------------------------------------------------
 
-local W, H = 1240, 700
+local W, H = 1240, 756
+
+-- Where each control is drawn: id -> {x, y, w, h}. Follows the front panel in
+-- Akai's user guide, with wider buttons so the action names fit.
+local LAYOUT = {}
+do
+  local function place(id, x, y, w, h) LAYOUT[id] = {x, y, w, h} end
+  local top, height = 54, 516
+
+  local left = {"n11", "n0", "n35", "n36", "n37", "n38", "n39", "n122", "n4", "n40", "n9"}
+  for i, id in ipairs(left) do
+    place(id, 16, top + (i - 1) * height / #left, 112, height / #left - 4)
+  end
+
+  place("strip", 136, top, 72, 430)
+  place("n78", 136, top + 436, 72, height - 440)
+
+  for i = 1, 16 do -- pad 1 is at the bottom left
+    place("p" .. i, 216 + (i - 1) % 4 * 119, 88 + (3 - (i - 1) // 4) * 120.5, 113, 116.5)
+  end
+
+  local x0, col, row = 704, 132, height / 9
+  local function cell(id, c, r_) place(id, x0 + c * col, top + r_ * row, 124, row - 5) end
+  cell("n13", 0, 1); cell("n42", 3, 1)
+  cell("n14", 0, 2); cell("n33", 3, 2)
+  cell("n50", 0, 3); cell("n34", 3, 3)
+  cell("n49", 0, 4); cell("n55", 1, 4); cell("n54", 2, 4); cell("n79", 3, 4)
+  cell("n114", 0, 5); cell("n12", 1, 5); cell("n66", 2, 5); cell("n67", 3, 5)
+  cell("n52", 0, 6); cell("n15", 1, 6); cell("n75", 2, 6); cell("n53", 3, 6)
+  for i, id in ipairs({"jogL", "n111", "jogR"}) do
+    place(id, x0 + col + (i - 1) * 86, 160, 84, 118)
+  end
+  local y = top + 7 * row
+  place("n68", x0, y, 92, row - 5); place("n69", x0 + 94, y, 92, row - 5)
+  place("n70", x0 + 194, y, 132, row - 5)
+  place("n71", x0 + 334, y, 92, row - 5); place("n72", x0 + 428, y, 92, row - 5)
+  for i, id in ipairs({"n73", "n80", "n81", "n82", "n83"}) do
+    place(id, x0 + (i - 1) * 105.6, top + 8 * row, 97.6, row - 5)
+  end
+end
+-- Buttons the script doesn't know go in the free corners beside the screen
+local EXTRA_SPOTS = {{704, 54, 60, 52}, {768, 54, 60, 52}, {1100, 54, 60, 52}, {1164, 54, 60, 52}}
 local scale, mouse_was_down, clicked = 1, false, false
 
 local function rgb(hex) gfx.set((hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255, 1) end
@@ -1722,10 +1763,11 @@ local function draw_cell(id, x, y, w, h)
     box(x + 1, y + 1, w - 2, h - 2, 0xFFB23E)
   end
   font(13, true)
-  text(c.name, x + 7, y + 8, w - 12, 0xFFFFFF)
+  local ty = y + (c.pad and 9 or 4) -- pads have a colour bar on top
+  text(c.name, x + 7, ty, w - 12, 0xFFFFFF)
   font(12)
   local label = shift_key and "Second layer" or m and map_name(m) or "-"
-  text(label, x + 7, y + 25, w - 12, m and 0xB9C2CC or 0x767C84, c.pad and 3 or 2)
+  text(label, x + 7, ty + 14, w - 12, m and 0xB9C2CC or 0x767C84, math.max(1, (h - 18) // 12 | 0))
   if over(x, y, w, h) and clicked then selected = id end
 end
 
@@ -1754,7 +1796,7 @@ local function draw_preview(x, y)
   gfx.blit(1, 1, 0, 0, 0, SCREEN_W, SCREEN_H, px(x), px(y), px(SCREEN_W), px(SCREEN_H))
   box(x - 1, y - 1, SCREEN_W + 2, SCREEN_H + 2, 0x4A4F57)
   font(12)
-  text("MPC screen (click to edit)", x, y + 86, 164, 0x9AA3AD)
+  text("MPC screen (click to edit)", x + 6, y + 84, 160, 0x9AA3AD)
   if over(x, y, SCREEN_W, SCREEN_H) and clicked then
     edit_screen_text()
     maps_changed()
@@ -1815,25 +1857,20 @@ local function draw()
   if ui_button("Hide window", 1010, 12, 110, 30) then visible = false end
   if ui_button("Settings", 1130, 12, 94, 30) then settings_menu(px(1130), px(42)) end
 
-  -- Pads, with pad 1 at the bottom left like the hardware
   for i, name in ipairs(BANKS) do
-    if ui_button("Bank " .. name, 16 + (i - 1) * 62, 54, 58, 26, bank == i) then bank = i end
+    if ui_button("Bank " .. name, 216 + (i - 1) * 59.5, 54, 55, 28, bank == i) then bank = i end
   end
-  for i = 1, 16 do
-    local col, row = (i - 1) % 4, 3 - (i - 1) // 4
-    draw_cell("p" .. i, 16 + col * 124, 90 + row * 107, 118, 101)
+  for id, at in pairs(LAYOUT) do draw_cell(id, table.unpack(at)) end
+  local extra = 0
+  for _, c in ipairs(controls) do
+    if not LAYOUT[c.id] and extra < #EXTRA_SPOTS then
+      extra = extra + 1
+      draw_cell(c.id, table.unpack(EXTRA_SPOTS[extra]))
+    end
   end
+  draw_preview(884, 54)
 
-  -- Everything else
-  local rows = math.max(8, math.ceil(#controls / 6))
-  local cell_h = 462 / rows
-  for i, c in ipairs(controls) do
-    local col, row = (i - 1) % 6, (i - 1) // 6
-    draw_cell(c.id, 528 + col * 117, 54 + row * cell_h, 111, cell_h - 5)
-  end
-
-  draw_details(528)
-  draw_preview(1056, 538)
+  draw_details(584)
 
   -- Status line
   font(13)
@@ -1860,15 +1897,15 @@ local function draw()
   elseif now < status_until then
     dev, problem = status, false
   end
-  text(dev, 18, 666, W - 36, problem and 0xFFB23E or 0x9AA3AD)
+  text(dev, 18, 722, W - 36, problem and 0xFFB23E or 0x9AA3AD)
   gfx.update()
 end
 
 local function open_window()
   gfx.ext_retina = 1
   preview_version = nil
-  local w = tonumber(r.GetExtState(EXT, "w")) or W
-  local h = tonumber(r.GetExtState(EXT, "h")) or H
+  local w = tonumber(r.GetExtState(EXT, "width")) or W
+  local h = tonumber(r.GetExtState(EXT, "height")) or H
   local x = tonumber(r.GetExtState(EXT, "x")) or 80
   local y = tonumber(r.GetExtState(EXT, "y")) or 80
   gfx.init(TITLE .. " " .. VERSION, w, h, tonumber(r.GetExtState(EXT, "dock")) or 0, x, y)
@@ -1878,7 +1915,7 @@ end
 local function close_window()
   local dock, x, y, w, h = gfx.dock(-1, 0, 0, 0, 0)
   if w and w > 100 and h > 100 then
-    for k, v in pairs({dock = dock, x = x, y = y, w = w, h = h}) do
+    for k, v in pairs({dock = dock, x = x, y = y, width = w, height = h}) do
       r.SetExtState(EXT, k, tostring(math.floor(v)), true)
     end
   end

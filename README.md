@@ -25,6 +25,8 @@ If the script picks the wrong port, open **Settings > Detect input** and press a
 
 ## Use
 
+The window is laid out like the MPC Studio's front panel.
+
 - **EDIT**: touch a control on the MPC, or click it in the window, then choose what it does.
 - **LIVE**: the MPC runs your assignments.
 - **Hide window** or closing the window keeps the script running in LIVE mode. Run the script again to bring the window back. **Settings > Stop the script** ends it.
